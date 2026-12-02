@@ -58,7 +58,7 @@ const toStackSuite =
       O.map((sec) => {
         const dirs = toStringList(sec['source-dirs']);
         const deps = [...topDeps, ...toStringList(sec.dependencies)];
-        return makeSuite({ name, packageName: pkgName, packageDir: path.dirname(file), cabalFile: file, sourceDirs: dirs.length > 0 ? dirs : cfg.cabal.defaultSourceDirs, mainIs: resolveMainIs(cfg, sec), framework: inferTestFramework(cfg)(deps) });
+        return makeSuite({ name, packageName: pkgName, packageDir: path.dirname(file), cabalFile: file, sourceDirs: dirs.length > 0 ? dirs : cfg.cabal.defaultSourceDirs, mainIs: resolveMainIs(cfg, sec), otherModules: toStringList(sec['other-modules']), framework: inferTestFramework(cfg)(deps) });
       }),
     );
 

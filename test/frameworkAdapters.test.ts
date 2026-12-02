@@ -7,7 +7,7 @@ import { makeSourceLocation, makeTestResult } from '../src/domain/factories.js';
 import type { RunnerYamlConfig, SourceLocation, TestFramework } from '../src/domain/types.js';
 import { YamlConfigLoader } from '../src/impure/yamlConfigLoader.js';
 import { FrameworkRegistry } from '../src/pure/frameworkAdapters.js';
-import { findMatchingResult, isAlreadyDiscovered } from '../src/pure/resultMatcher.js';
+import { findMatchingResult, isAlreadyDiscovered, summarizeSuiteOutcome } from '../src/pure/resultMatcher.js';
 
 const config: RunnerYamlConfig = pipe(new YamlConfigLoader().load(), E.getOrElse((e): RunnerYamlConfig => { throw e; }));
 const registry = new FrameworkRegistry(config);
@@ -260,6 +260,102 @@ describe('FrameworkRegistry & adapters', () => {
 
       // Assert
       assert.equal(seen, tc.expected);
+    });
+  }
+
+  const dynamicCustomCases: readonly { readonly name: string; readonly source: string; readonly expectedLabel: string; readonly expectedFullName: string }[] = [
+    {
+      name: '++ concatenated prefix',
+      source: 'verify = [\n  assertEqual ("Lean inputPath day=" ++ show d) exp act\n  ]\n',
+      expectedLabel: 'Lean inputPath day=*',
+      expectedFullName: 'Lean inputPath day=',
+    },
+    {
+      name: '<> concatenated prefix',
+      source: 'verify = [\n  assertEqual ("Lean parseInts #" <> show idx) exp act\n  ]\n',
+      expectedLabel: 'Lean parseInts #*',
+      expectedFullName: 'Lean parseInts #',
+    },
+  ];
+
+  for (const tc of dynamicCustomCases) {
+    it(`CustomTestAdapter discovers dynamic test with ${tc.name}`, () => {
+      // Arrange
+      const adapter = registry.get('custom');
+
+      // Act
+      const nodes = adapter.discoverInFile('/repo/test/InputLeanSpec.hs', tc.source);
+
+      // Assert
+      assert.equal(nodes.length, 1);
+      assert.equal(nodes[0]?.label, tc.expectedLabel);
+      assert.equal(nodes[0]?.fullName, tc.expectedFullName);
+      assert.equal(nodes[0]?.isPrefix, true);
+    });
+  }
+
+  const prefixMatchCases: readonly {
+    readonly name: string;
+    readonly results: readonly ReturnType<typeof makeTestResult>[];
+    readonly expectedStatus: O.Option<'passed' | 'failed'>;
+    readonly expectedMessageSubstr?: string;
+  }[] = [
+    {
+      name: 'all matching dynamic cases pass',
+      results: [makeTestResult('Lean inputPath day=-5', 'passed'), makeTestResult('Lean inputPath day=1', 'passed')],
+      expectedStatus: O.some('passed'),
+    },
+    {
+      name: 'partial failure reports failure count and first diff',
+      results: [
+        makeTestResult('Lean inputPath day=-5', 'passed'),
+        makeTestResult('Lean inputPath day=1', 'failed', O.some('expected "a", got "b"'), O.some('"a"'), O.some('"b"')),
+      ],
+      expectedStatus: O.some('failed'),
+      expectedMessageSubstr: '1/2 failed (Lean inputPath day=1)',
+    },
+    {
+      name: 'zero matching prefix results returns none',
+      results: [makeTestResult('Other test', 'passed')],
+      expectedStatus: O.none,
+    },
+  ];
+
+  for (const tc of prefixMatchCases) {
+    it(`findMatchingResult with isPrefix=true handles ${tc.name}`, () => {
+      // Arrange
+      const matcher = findMatchingResult('/', tc.results);
+
+      // Act
+      const matched = matcher('Lean inputPath day=', 'Lean inputPath day=*', true);
+
+      // Assert
+      assert.deepEqual(pipe(matched, O.map((r) => r.status)), tc.expectedStatus);
+      if (tc.expectedMessageSubstr && O.isSome(matched)) {
+        assert.ok(O.isSome(matched.value.message) && matched.value.message.value.includes(tc.expectedMessageSubstr));
+      }
+    });
+  }
+
+  const suiteSummaryCases: readonly {
+    readonly name: string;
+    readonly results: readonly ReturnType<typeof makeTestResult>[];
+    readonly exitCode: number;
+    readonly expectedStatus: 'passed' | 'failed' | 'errored';
+  }[] = [
+    { name: 'all passed and exit 0', results: [makeTestResult('Lean 1', 'passed'), makeTestResult('Lean 2', 'passed')], exitCode: 0, expectedStatus: 'passed' },
+    { name: 'failure in results', results: [makeTestResult('Lean 1', 'passed'), makeTestResult('Lean 2', 'failed', O.some('bad'))], exitCode: 1, expectedStatus: 'failed' },
+    { name: 'empty results and exit 0', results: [], exitCode: 0, expectedStatus: 'passed' },
+    { name: 'all passed results but non-zero exit code', results: [makeTestResult('Lean 1', 'passed')], exitCode: 2, expectedStatus: 'errored' },
+  ];
+
+  for (const tc of suiteSummaryCases) {
+    it(`summarizeSuiteOutcome handles ${tc.name}`, () => {
+      // Arrange & Act
+      const summary = summarizeSuiteOutcome('aoc2026-lean-test (custom)', tc.results, tc.exitCode);
+
+      // Assert
+      assert.equal(summary.status, tc.expectedStatus);
     });
   }
 });

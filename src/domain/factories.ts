@@ -22,8 +22,9 @@ export const makeSuite = (fields: {
   cabalFile: string;
   sourceDirs: readonly string[];
   mainIs: string;
+  otherModules?: readonly string[];
   framework: TestFramework;
-}): TestSuiteInfo => ({ ...fields });
+}): TestSuiteInfo => ({ ...fields, otherModules: fields.otherModules ?? [] });
 
 export const makePackage = (
   name: string,
@@ -39,7 +40,8 @@ export const makeDiscoveredTest = (
   filePath: string,
   line: number,
   children: readonly DiscoveredTest[] = [],
-): DiscoveredTest => ({ id, label, fullName, filePath, line, children });
+  isPrefix = false,
+): DiscoveredTest => ({ id, label, fullName, filePath, line, children, isPrefix });
 
 export const makeCommandSpec = (
   command: string,

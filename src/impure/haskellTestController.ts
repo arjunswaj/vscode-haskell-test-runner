@@ -9,8 +9,9 @@ import { makeRunRequest } from '../domain/factories.js';
 import type { CommandSpec, DiscoveredTest, HaskellPackage, ProcessResult, RunnerYamlConfig, SourceLocation, TestCaseResult, TestSuiteInfo } from '../domain/types.js';
 import { NullBuildTool, type IBuildTool } from '../ports/buildTool.js';
 import type { IProcessRunner } from '../ports/processRunner.js';
+import { filterSuiteFiles } from '../pure/cabalParser.js';
 import type { FrameworkRegistry } from '../pure/frameworkAdapters.js';
-import { findMatchingResult, isAlreadyDiscovered } from '../pure/resultMatcher.js';
+import { findMatchingResult, isAlreadyDiscovered, summarizeSuiteOutcome } from '../pure/resultMatcher.js';
 import { listFilesByExt, readUtf8 } from './fsReader.js';
 
 interface TestNodeMeta {
@@ -19,6 +20,7 @@ interface TestNodeMeta {
   readonly buildTool: IBuildTool;
   readonly suite: O.Option<TestSuiteInfo>;
   readonly fullName: O.Option<string>;
+  readonly isPrefix?: boolean;
 }
 interface SuiteRunGroup {
   readonly workspaceRoot: string;
@@ -184,7 +186,7 @@ export class HaskellTestController implements vscode.Disposable {
 
   private findSuiteFiles = async (suite: TestSuiteInfo): Promise<readonly string[]> => {
     const lists = await Promise.all(suite.sourceDirs.map((d) => listFilesByExt(this.config.cabal.haskellExtensions)(path.resolve(suite.packageDir, d))()));
-    return [...new Set(lists.flatMap(E.getOrElse((): readonly string[] => [])))].sort();
+    return filterSuiteFiles(suite)([...new Set(lists.flatMap(E.getOrElse((): readonly string[] => [])))].sort());
   };
 
   private buildFileItem = async (root: string, tool: IBuildTool, suite: TestSuiteInfo, filePath: string): Promise<O.Option<vscode.TestItem>> => {
@@ -199,7 +201,7 @@ export class HaskellTestController implements vscode.Disposable {
   private toTestItem = (node: DiscoveredTest, root: string, tool: IBuildTool, suite: TestSuiteInfo): vscode.TestItem => {
     const item = this.controller.createTestItem(node.id, node.label, vscode.Uri.file(node.filePath));
     item.range = new vscode.Range(node.line, 0, node.line, 0);
-    this.meta.set(item, { kind: node.children.length > 0 ? 'group' : 'case', workspaceRoot: root, buildTool: tool, suite: O.some(suite), fullName: O.some(node.fullName) });
+    this.meta.set(item, { kind: node.children.length > 0 ? 'group' : 'case', workspaceRoot: root, buildTool: tool, suite: O.some(suite), fullName: O.some(node.fullName), isPrefix: node.isPrefix });
     node.children.forEach((c) => item.children.add(this.toTestItem(c, root, tool, suite)));
     return item;
   };
@@ -286,14 +288,16 @@ export class HaskellTestController implements vscode.Disposable {
 
   private applyResults = (run: vscode.TestRun, suite: TestSuiteInfo, leaves: readonly vscode.TestItem[], parsed: readonly TestCaseResult[], exitCode: number): void => {
     const match = findMatchingResult(this.config.frameworks[suite.framework].separator, parsed);
-    leaves.forEach((leaf) => this.applyLeafResult(run, suite.packageDir, leaf, match, parsed.length === 0, exitCode));
+    leaves.forEach((leaf) => this.applyLeafResult(run, suite.packageDir, leaf, match, parsed, exitCode));
   };
 
-  private applyLeafResult = (run: vscode.TestRun, suiteDir: string, leaf: vscode.TestItem, match: (full: string, label: string) => O.Option<TestCaseResult>, emptyParsed: boolean, exitCode: number): void => {
-    const full = pipe(O.fromNullable(this.meta.get(leaf)), O.flatMap((m) => m.fullName), O.getOrElse(() => leaf.label));
+  private applyLeafResult = (run: vscode.TestRun, suiteDir: string, leaf: vscode.TestItem, match: (full: string, label: string, isPrefix?: boolean) => O.Option<TestCaseResult>, parsed: readonly TestCaseResult[], exitCode: number): void => {
+    const meta = this.meta.get(leaf);
+    if (meta?.kind === 'suite') return this.recordMatched(run, suiteDir, leaf, summarizeSuiteOutcome(leaf.label, parsed, exitCode));
+    const full = pipe(O.fromNullable(meta), O.flatMap((m) => m.fullName), O.getOrElse(() => leaf.label));
     pipe(
-      match(full, leaf.label),
-      O.match(() => (emptyParsed ? (exitCode === 0 ? run.passed(leaf) : run.errored(leaf, new vscode.TestMessage(`Exited with code ${exitCode}.`))) : run.skipped(leaf)), (r) => this.recordMatched(run, suiteDir, leaf, r)),
+      match(full, leaf.label, meta?.isPrefix),
+      O.match(() => (parsed.length === 0 ? (exitCode === 0 ? run.passed(leaf) : run.errored(leaf, new vscode.TestMessage(`Exited with code ${exitCode}.`))) : run.skipped(leaf)), (r) => this.recordMatched(run, suiteDir, leaf, r)),
     );
   };
 
