@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+  checks: write
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -26,13 +30,40 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run typecheck, unit tests, and package inside dev container
+      - name: Run typecheck, tests with coverage, and package inside dev container
         run: |
           docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace hs-test-runner-ci:local \
-            bash -lc "npm ci && npm run typecheck && npm test && npm run package"
+            bash -lc "npm ci && npm run typecheck && npm run test:ci && npm run package"
 
-      - name: Upload VSIX artifact
+      - name: Name PR VSIX artifact
+        if: github.event_name == 'pull_request'
+        run: |
+          mv *.vsix "haskell-test-runner-pr-${{ github.event.pull_request.number }}.vsix"
+
+      - name: Publish JUnit test report
+        if: always()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: reports/junit.xml
+          check_name: Dev Container Test Report
+
+      - name: Upload VSIX artifact (PR)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: haskell-test-runner-pr-${{ github.event.pull_request.number }}
+          path: haskell-test-runner-pr-${{ github.event.pull_request.number }}.vsix
+
+      - name: Upload VSIX artifact (Push)
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: haskell-test-runner-vsix
           path: "*.vsix"
+
+      - name: Upload JUnit report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: reports/junit.xml

@@ -9,6 +9,7 @@ exec.sh
 src/**
 test/**
 out/**
+reports/**
 tsconfig.json
 tsconfig.test.json
 esbuild.mjs
