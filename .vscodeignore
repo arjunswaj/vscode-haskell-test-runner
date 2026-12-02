@@ -1,6 +1,7 @@
 .vscode/**
 .devcontainer/**
 .github/**
+docs/**
 .vscodeignore
 .gitignore
 AGENTS.md
