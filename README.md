@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/ci.yml)
 [![Publish Extension](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/publish.yml/badge.svg)](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/publish.yml)
-[![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/arjunswaj.haskell-test-runner)](https://marketplace.visualstudio.com/items?itemName=arjunswaj.haskell-test-runner)
+[![VS Code Marketplace](https://img.shields.io/github/v/release/arjunswaj/vscode-haskell-test-runner?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=arjunswaj.haskell-test-runner)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
 Run, watch, and inspect Haskell Cabal tests directly from the VS Code Testing sidebar and editor gutter.
