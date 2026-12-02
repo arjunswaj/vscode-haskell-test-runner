@@ -1,0 +1,104 @@
+{
+  "name": "haskell-test-runner",
+  "displayName": "Haskell Test Runner",
+  "description": "Run and watch Haskell Cabal test suites (Hspec, Tasty, and custom runners) in the VS Code Testing sidebar.",
+  "version": "1.0.0",
+  "publisher": "arjun-shekar",
+  "author": {
+    "name": "Arjun Shekar Bharadwaj"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#1E1B2E",
+    "theme": "dark"
+  },
+  "keywords": [
+    "haskell",
+    "cabal",
+    "hspec",
+    "tasty",
+    "testing",
+    "test-runner",
+    "test-explorer"
+  ],
+  "qna": false,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Testing",
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/*.cabal",
+    "workspaceContains:**/cabal.project",
+    "onLanguage:haskell"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "haskellTestRunner.refreshTests",
+        "title": "Haskell Test Runner: Refresh Tests",
+        "icon": "$(refresh)"
+      }
+    ],
+    "configuration": {
+      "title": "Haskell Test Runner",
+      "properties": {
+        "haskellTestRunner.buildTool": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "cabal"
+          ],
+          "default": "auto",
+          "description": "Build tool used to discover and run Haskell tests."
+        },
+        "haskellTestRunner.commandPrefix": {
+          "type": "string",
+          "default": "",
+          "description": "Optional command prefix prepended before the build tool (for example, './exec.sh' when running tests inside a devcontainer from the host)."
+        },
+        "haskellTestRunner.cabalPath": {
+          "type": "string",
+          "default": "cabal",
+          "description": "Path to the cabal executable."
+        },
+        "haskellTestRunner.extraTestArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional arguments appended to the test command."
+        },
+        "haskellTestRunner.runtimeDiscovery": {
+          "type": "boolean",
+          "default": true,
+          "description": "Discover dynamic/parametrized Hspec (--dry-run) and Tasty (--list-tests) cases at runtime."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.mjs",
+    "build:tests": "node -e \"require('node:fs').rmSync('out',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
+    "test": "npm run build:tests && node --test \"out/test/**/*.test.js\"",
+    "package": "npm run build && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "awilix": "^14.0.1",
+    "fp-ts": "^2.16.11",
+    "js-yaml": "^5.5.0"
+  }
+}

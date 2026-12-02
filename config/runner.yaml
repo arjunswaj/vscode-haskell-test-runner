@@ -1,0 +1,95 @@
+controller:
+  id: haskellTestRunner
+  label: Haskell Tests
+  outputChannel: Haskell Test Runner
+  debounceMs: 300
+  watchDebounceMs: 300
+  watchers:
+    cabal: "**/*.{cabal,project}"
+    haskell: "**/*.{hs,lhs}"
+  outputLineEnding: "\r\n"
+
+parsing:
+  msPerSecond: 1000
+  oneBasedOffset: 1
+
+process:
+  cancelSignal: SIGTERM
+  cancelledExitCode: 130
+  defaultErrorExitCode: 1
+
+cabal:
+  executable: cabal
+  projectFile: cabal.project
+  cabalExtension: .cabal
+  haskellExtensions:
+    - .hs
+    - .lhs
+  defaultSourceDirs:
+    - "."
+  defaultMainIs: Main.hs
+  defaultTestArgs:
+    - test
+    - "{suite}"
+    - --test-show-details=direct
+  commentPrefix: "--"
+
+frameworks:
+  defaultFramework: custom
+  hspec:
+    packages:
+      - hspec
+      - hspec-core
+    separator: "/"
+    groupKeywords:
+      - describe
+      - context
+    filterArgs:
+      - --test-option=--match
+      - --test-option={filter}
+    listArgs:
+      - --test-option=--dry-run
+    nonGroupPrefixes:
+      - "Running "
+      - "Test suite "
+      - "Resolving "
+      - "Build profile:"
+      - "In order,"
+      - "Configuring "
+      - "Preprocessing "
+      - "Building "
+      - "Finished in "
+      - "Randomized with"
+      - "Test suite logged"
+      - "Error:"
+      - "["
+  tasty:
+    packages:
+      - tasty
+    separator: "."
+    groupKeywords:
+      - testGroup
+    filterArgs:
+      - --test-option=-p
+      - --test-option={filter}
+    listArgs:
+      - --test-option=--list-tests
+    nonGroupPrefixes:
+      - "Running "
+      - "Test suite "
+      - "Resolving "
+      - "Build profile:"
+      - "In order,"
+      - "Configuring "
+      - "Preprocessing "
+      - "Building "
+      - "All "
+      - "Use -p"
+      - "Error:"
+      - "["
+  custom:
+    separator: "/"
+    listArgs: []
+    defaultFailMessage: Test failed
+    defaultErrorMessage: Test errored
+    defaultDiffMessage: Assertion failed
