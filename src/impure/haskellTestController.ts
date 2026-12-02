@@ -10,6 +10,7 @@ import type { CommandSpec, DiscoveredTest, HaskellPackage, ProcessResult, Runner
 import { NullBuildTool, type IBuildTool } from '../ports/buildTool.js';
 import type { IProcessRunner } from '../ports/processRunner.js';
 import type { FrameworkRegistry } from '../pure/frameworkAdapters.js';
+import { findMatchingResult, isAlreadyDiscovered } from '../pure/resultMatcher.js';
 import { listFilesByExt, readUtf8 } from './fsReader.js';
 
 interface TestNodeMeta {
@@ -75,9 +76,9 @@ const toAbortSignal = (token: vscode.CancellationToken): { readonly signal: Abor
 const isWatchedDoc = (cfg: RunnerYamlConfig, doc: vscode.TextDocument): boolean =>
   [...cfg.cabal.haskellExtensions, cfg.cabal.cabalExtension, cfg.stack.projectFile, cfg.stack.packageFile].some((s) => doc.uri.fsPath.endsWith(s));
 
-const filterMissingNodes = (existing: ReadonlySet<string>) => (node: DiscoveredTest): O.Option<DiscoveredTest> => {
-  if (node.children.length === 0) return existing.has(node.fullName) ? O.none : O.some(node);
-  const children = node.children.map(filterMissingNodes(existing)).filter(O.isSome).map((o) => o.value);
+const filterMissingNodes = (sep: string, existing: ReadonlySet<string>) => (node: DiscoveredTest): O.Option<DiscoveredTest> => {
+  if (node.children.length === 0) return isAlreadyDiscovered(sep, existing)(node.fullName) ? O.none : O.some(node);
+  const children = node.children.map(filterMissingNodes(sep, existing)).filter(O.isSome).map((o) => o.value);
   return children.length > 0 ? O.some({ ...node, children }) : O.none;
 };
 
@@ -177,7 +178,8 @@ export class HaskellTestController implements vscode.Disposable {
     const res = await this.processRunner.run(cmdOpt.value, { onStdout: () => {}, onStderr: () => {} })();
     if (gen !== this.refreshGen) return;
     const existing = new Set(collectLeaves(suiteItem).map((l) => pipe(O.fromNullable(this.meta.get(l)), O.flatMap((m) => m.fullName), O.getOrElse(() => l.label))));
-    pipe(res, E.filterOrElse((p) => p.exitCode === 0, (p) => new Error(`list exited ${p.exitCode}`)), E.match((err) => this.output.appendLine(`Runtime discovery skipped (${suite.name}): ${err.message}`), (p) => this.frameworks.get(suite.framework).parseListOutput(suite.cabalFile, `${p.stdout}\n${p.stderr}`).map(filterMissingNodes(existing)).filter(O.isSome).map((o) => o.value).forEach((n) => suiteItem.children.add(this.toTestItem(n, root, tool, suite)))));
+    const sep = this.config.frameworks[suite.framework].separator;
+    pipe(res, E.filterOrElse((p) => p.exitCode === 0, (p) => new Error(`list exited ${p.exitCode}`)), E.match((err) => this.output.appendLine(`Runtime discovery skipped (${suite.name}): ${err.message}`), (p) => this.frameworks.get(suite.framework).parseListOutput(suite.cabalFile, `${p.stdout}\n${p.stderr}`).map(filterMissingNodes(sep, existing)).filter(O.isSome).map((o) => o.value).forEach((n) => suiteItem.children.add(this.toTestItem(n, root, tool, suite)))));
   };
 
   private findSuiteFiles = async (suite: TestSuiteInfo): Promise<readonly string[]> => {
@@ -280,17 +282,17 @@ export class HaskellTestController implements vscode.Disposable {
   private reportOutcome = (run: vscode.TestRun, leaves: readonly vscode.TestItem[], suite: TestSuiteInfo, res: E.Either<Error, ProcessResult>, token: vscode.CancellationToken): void =>
     token.isCancellationRequested
       ? leaves.forEach((l) => run.skipped(l))
-      : pipe(res, E.match((err) => leaves.forEach((l) => run.errored(l, new vscode.TestMessage(err.message))), (proc) => this.applyResults(run, suite.packageDir, leaves, this.frameworks.get(suite.framework).parseOutput(`${proc.stdout}\n${proc.stderr}`), proc.exitCode)));
+      : pipe(res, E.match((err) => leaves.forEach((l) => run.errored(l, new vscode.TestMessage(err.message))), (proc) => this.applyResults(run, suite, leaves, this.frameworks.get(suite.framework).parseOutput(`${proc.stdout}\n${proc.stderr}`), proc.exitCode)));
 
-  private applyResults = (run: vscode.TestRun, suiteDir: string, leaves: readonly vscode.TestItem[], parsed: readonly TestCaseResult[], exitCode: number): void => {
-    const byName = new Map(parsed.map((r) => [r.name, r]));
-    leaves.forEach((leaf) => this.applyLeafResult(run, suiteDir, leaf, byName, parsed.length === 0, exitCode));
+  private applyResults = (run: vscode.TestRun, suite: TestSuiteInfo, leaves: readonly vscode.TestItem[], parsed: readonly TestCaseResult[], exitCode: number): void => {
+    const match = findMatchingResult(this.config.frameworks[suite.framework].separator, parsed);
+    leaves.forEach((leaf) => this.applyLeafResult(run, suite.packageDir, leaf, match, parsed.length === 0, exitCode));
   };
 
-  private applyLeafResult = (run: vscode.TestRun, suiteDir: string, leaf: vscode.TestItem, byName: ReadonlyMap<string, TestCaseResult>, emptyParsed: boolean, exitCode: number): void => {
+  private applyLeafResult = (run: vscode.TestRun, suiteDir: string, leaf: vscode.TestItem, match: (full: string, label: string) => O.Option<TestCaseResult>, emptyParsed: boolean, exitCode: number): void => {
     const full = pipe(O.fromNullable(this.meta.get(leaf)), O.flatMap((m) => m.fullName), O.getOrElse(() => leaf.label));
     pipe(
-      O.fromNullable(byName.get(full) ?? byName.get(leaf.label)),
+      match(full, leaf.label),
       O.match(() => (emptyParsed ? (exitCode === 0 ? run.passed(leaf) : run.errored(leaf, new vscode.TestMessage(`Exited with code ${exitCode}.`))) : run.skipped(leaf)), (r) => this.recordMatched(run, suiteDir, leaf, r)),
     );
   };

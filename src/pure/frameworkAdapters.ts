@@ -49,6 +49,7 @@ const EXPECTED_RE = /^\s*expected:\s*(.+)$/;
 const GOT_RE = /^\s*but got:\s*(.+)$/;
 const LOCATION_RE = /^\s*([^\s:]+\.l?hs):(\d+):(\d+):?\s*$/;
 const RUNNING_RE = /^(?:Test suite .*: RUNNING\.\.\.|[^\s>]+>\s+test\s+\(suite:.*\))$/;
+const STACK_SUITE_RE = /^([^\s>]+>\s)test\s+\(suite:.*\)$/;
 const STACK_LOG_RE = /^[^\s>]+>\s/;
 const HSPEC_COUNT_RE = /^\d+ examples?, \d+ failures?$/;
 
@@ -64,8 +65,17 @@ const parseLocation = (cfg: RunnerYamlConfig, line: string): O.Option<SourceLoca
     O.map((m) => makeSourceLocation(m[1]!, Math.max(0, Number(m[2]!) - cfg.parsing.oneBasedOffset), Math.max(0, Number(m[3]!) - cfg.parsing.oneBasedOffset))),
   );
 
-const linesAfterRunning = (output: string): readonly string[] => {
+const stripStackPrefixAfter = (lines: readonly string[], idx: number, prefix: string): readonly string[] =>
+  lines.map((l, i) => (i > idx && l.startsWith(prefix) ? l.slice(prefix.length) : l));
+
+const normalizeStackLines = (output: string): readonly string[] => {
   const lines = splitLines(stripAnsi(output));
+  const idx = lines.findIndex((l) => STACK_SUITE_RE.test(l.trimStart()));
+  return idx === -1 ? lines : stripStackPrefixAfter(lines, idx, STACK_SUITE_RE.exec(lines[idx]!.trimStart())![1]!);
+};
+
+const linesAfterRunning = (output: string): readonly string[] => {
+  const lines = normalizeStackLines(output);
   const idx = lines.findIndex((l) => RUNNING_RE.test(l.trim()));
   return idx === -1 ? lines : lines.slice(idx + 1);
 };
@@ -187,7 +197,7 @@ export class HspecAdapter implements ITestFrameworkAdapter {
 
   parseOutput = (output: string): readonly TestCaseResult[] => {
     const init: HspecState = { stack: [], results: [], failures: {}, inFailures: false, activeFailure: O.none, pendingLocation: O.none };
-    const final = splitLines(stripAnsi(output)).reduce(stepHspecLine(this.config), init);
+    const final = normalizeStackLines(output).reduce(stepHspecLine(this.config), init);
     return final.results.map(attachHspecFailure(final.failures));
   };
 }
@@ -242,7 +252,7 @@ export class TastyAdapter implements ITestFrameworkAdapter {
     pipe(linesAfterRunning(output).filter((l) => isGroupHeader(this.config.frameworks.tasty, l)).map((l) => l.trim()), buildPathTree(this.config.frameworks.tasty.separator)(suiteCabalFile));
 
   parseOutput = (output: string): readonly TestCaseResult[] =>
-    splitLines(stripAnsi(output)).reduce(stepTastyLine(this.config), { stack: [], results: [], pendingFail: O.none }).results;
+    normalizeStackLines(output).reduce(stepTastyLine(this.config), { stack: [], results: [], pendingFail: O.none }).results;
 }
 
 const parseCustomPass = (cfg: RunnerYamlConfig) => (line: string): O.Option<TestCaseResult> =>
@@ -267,7 +277,7 @@ export class CustomTestAdapter implements ITestFrameworkAdapter {
   parseListOutput = (): readonly DiscoveredTest[] => [];
 
   parseOutput = (output: string): readonly TestCaseResult[] =>
-    pipe(splitLines(stripAnsi(output)).map(parseCustomLine(this.config)), RA.compact);
+    pipe(normalizeStackLines(output).map(parseCustomLine(this.config)), RA.compact);
 }
 
 export class FrameworkRegistry {

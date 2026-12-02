@@ -3,10 +3,11 @@ import * as E from 'fp-ts/Either';
 import * as O from 'fp-ts/Option';
 import { pipe } from 'fp-ts/function';
 import { describe, it } from 'node:test';
-import { makeSourceLocation } from '../src/domain/factories.js';
+import { makeSourceLocation, makeTestResult } from '../src/domain/factories.js';
 import type { RunnerYamlConfig, SourceLocation, TestFramework } from '../src/domain/types.js';
 import { YamlConfigLoader } from '../src/impure/yamlConfigLoader.js';
 import { FrameworkRegistry } from '../src/pure/frameworkAdapters.js';
+import { findMatchingResult, isAlreadyDiscovered } from '../src/pure/resultMatcher.js';
 
 const config: RunnerYamlConfig = pipe(new YamlConfigLoader().load(), E.getOrElse((e): RunnerYamlConfig => { throw e; }));
 const registry = new FrameworkRegistry(config);
@@ -179,6 +180,86 @@ describe('FrameworkRegistry & adapters', () => {
 
       // Assert
       assert.equal(leaf?.fullName, tc.expectedLeafFullName);
+    });
+  }
+
+  const stackPrefixedCases: readonly { readonly framework: TestFramework; readonly output: string; readonly expectedName: string }[] = [
+    {
+      framework: 'tasty',
+      output: 'music-composer> test (suite: unit)\nmusic-composer> unit\nmusic-composer>   AppError\nmusic-composer>     renders: OK (0.01s)\nmusic-composer> Test suite unit passed\n',
+      expectedName: 'unit.AppError.renders',
+    },
+    {
+      framework: 'hspec',
+      output: 'demo> test (suite: spec)\ndemo> Day01\ndemo>   parses [✔] (2ms)\ndemo> Test suite spec passed\n',
+      expectedName: 'Day01/parses',
+    },
+    {
+      framework: 'custom',
+      output: 'demo> test (suite: custom-test)\ndemo> [PASS] parses (5ms)\ndemo> Test suite custom-test passed\n',
+      expectedName: 'parses',
+    },
+  ];
+
+  for (const tc of stackPrefixedCases) {
+    it(`strips Stack package prefix in ${tc.framework} output`, () => {
+      // Arrange
+      const adapter = registry.get(tc.framework);
+
+      // Act
+      const results = adapter.parseOutput(tc.output);
+
+      // Assert
+      assert.equal(results.length, 1);
+      assert.equal(results[0]?.name, tc.expectedName);
+      assert.equal(results[0]?.status, 'passed');
+    });
+  }
+
+  const matcherCases: readonly {
+    readonly name: string;
+    readonly sep: string;
+    readonly parsedName: string;
+    readonly fullName: string;
+    readonly label: string;
+    readonly shouldMatch: boolean;
+  }[] = [
+    { name: 'exact match', sep: '.', parsedName: 'AppError.renders', fullName: 'AppError.renders', label: 'renders', shouldMatch: true },
+    { name: 'top-level Tasty group suffix match', sep: '.', parsedName: 'unit.AppError.renders', fullName: 'AppError.renders', label: 'renders', shouldMatch: true },
+    { name: 'label suffix fallback match', sep: '.', parsedName: 'unit.Extra.renders', fullName: 'renders', label: 'renders', shouldMatch: true },
+    { name: 'Hspec slash suffix match', sep: '/', parsedName: 'Spec/Day01/parses', fullName: 'Day01/parses', label: 'parses', shouldMatch: true },
+    { name: 'non-matching name returns none', sep: '.', parsedName: 'unit.AppError.other', fullName: 'AppError.renders', label: 'renders', shouldMatch: false },
+  ];
+
+  for (const tc of matcherCases) {
+    it(`findMatchingResult handles ${tc.name}`, () => {
+      // Arrange
+      const results = [makeTestResult(tc.parsedName, 'passed')];
+
+      // Act
+      const matched = findMatchingResult(tc.sep, results)(tc.fullName, tc.label);
+
+      // Assert
+      assert.equal(O.isSome(matched), tc.shouldMatch);
+    });
+  }
+
+  const dedupCases: readonly { readonly candidate: string; readonly expected: boolean }[] = [
+    { candidate: 'AppError.renders', expected: true },
+    { candidate: 'unit.AppError.renders', expected: true },
+    { candidate: 'unit.Other.unseen', expected: false },
+  ];
+
+  for (const tc of dedupCases) {
+    it(`isAlreadyDiscovered classifies ${tc.candidate}`, () => {
+      // Arrange
+      const existing = new Set(['AppError.renders']);
+
+      // Act
+      const seen = isAlreadyDiscovered('.', existing)(tc.candidate);
+
+      // Assert
+      assert.equal(seen, tc.expected);
     });
   }
 });
