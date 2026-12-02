@@ -1,0 +1,33 @@
+name: Publish Extension
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build dev container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .devcontainer/Dockerfile
+          load: true
+          tags: hs-test-runner-ci:local
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Test and publish to VS Code Marketplace inside dev container
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          docker run --rm -e VSCE_PAT -v "${{ github.workspace }}:/workspace" -w /workspace hs-test-runner-ci:local \
+            bash -lc "npm ci && npm run typecheck && npm test && npm run build && npx --yes @vscode/vsce publish --no-dependencies --allow-missing-repository"
