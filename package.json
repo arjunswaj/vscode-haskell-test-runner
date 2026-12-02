@@ -2,7 +2,7 @@
   "name": "haskell-test-runner",
   "displayName": "Haskell Test Runner",
   "description": "Run and watch Haskell Cabal test suites (Hspec, Tasty, and custom runners) in the VS Code Testing sidebar.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "arjunswaj",
   "author": {
     "name": "Arjun Shekar Bharadwaj"
