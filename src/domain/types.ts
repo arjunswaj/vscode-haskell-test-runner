@@ -17,6 +17,7 @@ export interface TestSuiteInfo {
   readonly cabalFile: string;
   readonly sourceDirs: readonly string[];
   readonly mainIs: string;
+  readonly otherModules: readonly string[];
   readonly framework: TestFramework;
 }
 
@@ -34,6 +35,7 @@ export interface DiscoveredTest {
   readonly filePath: string;
   readonly line: number;
   readonly children: readonly DiscoveredTest[];
+  readonly isPrefix?: boolean;
 }
 
 export interface RunRequestSpec {

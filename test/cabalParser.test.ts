@@ -2,9 +2,10 @@ import * as assert from 'node:assert/strict';
 import * as E from 'fp-ts/Either';
 import { pipe } from 'fp-ts/function';
 import { describe, it } from 'node:test';
+import { makeSuite } from '../src/domain/factories.js';
 import type { RunnerYamlConfig, TestFramework } from '../src/domain/types.js';
 import { YamlConfigLoader } from '../src/impure/yamlConfigLoader.js';
-import { parseCabalFile, parseCabalProjectPackages } from '../src/pure/cabalParser.js';
+import { filterSuiteFiles, parseCabalFile, parseCabalProjectPackages } from '../src/pure/cabalParser.js';
 
 const config: RunnerYamlConfig = pipe(new YamlConfigLoader().load(), E.getOrElse((e): RunnerYamlConfig => { throw e; }));
 
@@ -54,4 +55,42 @@ describe('cabalParser', () => {
     // Assert
     assert.deepEqual(entries, ['.', './sub-pkg', 'libs/*.cabal']);
   });
+
+  const filterCases: readonly {
+    readonly name: string;
+    readonly cabal: string;
+    readonly suiteIndex: number;
+    readonly allFiles: readonly string[];
+    readonly expectedFiles: readonly string[];
+  }[] = [
+    {
+      name: 'scopes suite to its main-is and other-modules when shared source dir exists',
+      cabal:
+        'name: aoc2026\ntest-suite aoc2026-test\n  hs-source-dirs: test\n  main-is: Spec.hs\n  other-modules: Day01Spec\ntest-suite aoc2026-lean-test\n  hs-source-dirs: test\n  main-is: LeanSpec.hs\n  other-modules:\n    InputLeanSpec\n    Day01.LeanSpec\n',
+      suiteIndex: 1,
+      allFiles: ['/repo/test/Day01Spec.hs', '/repo/test/InputLeanSpec.hs', '/repo/test/LeanSpec.hs', '/repo/test/Spec.hs', '/repo/test/Day01/LeanSpec.hs'],
+      expectedFiles: ['/repo/test/InputLeanSpec.hs', '/repo/test/LeanSpec.hs', '/repo/test/Day01/LeanSpec.hs'],
+    },
+    {
+      name: 'keeps all files when other-modules is empty',
+      cabal: 'name: app\ntest-suite spec\n  hs-source-dirs: test\n  main-is: Spec.hs\n',
+      suiteIndex: 0,
+      allFiles: ['/repo/test/A.hs', '/repo/test/Spec.hs'],
+      expectedFiles: ['/repo/test/A.hs', '/repo/test/Spec.hs'],
+    },
+  ];
+
+  for (const tc of filterCases) {
+    it(`filterSuiteFiles ${tc.name}`, () => {
+      // Arrange
+      const pkg = parseCabalFile(config)('/repo/app.cabal', tc.cabal);
+      const suite = pkg.testSuites[tc.suiteIndex] ?? makeSuite({ name: 'fallback', packageName: 'app', packageDir: '/repo', cabalFile: '/repo/app.cabal', sourceDirs: ['test'], mainIs: 'Spec.hs', framework: 'custom' });
+
+      // Act
+      const filtered = filterSuiteFiles(suite)(tc.allFiles);
+
+      // Assert
+      assert.deepEqual(filtered, tc.expectedFiles);
+    });
+  }
 });

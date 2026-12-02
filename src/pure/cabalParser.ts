@@ -24,7 +24,7 @@ const SECTION_RE = /^(common|test-suite)\s+([A-Za-z0-9_.-]+)\s*$/i;
 const FIELD_RE = /^([a-zA-Z-]+)\s*:\s*(.*)$/;
 const PKG_TOKEN_RE = /^([A-Za-z0-9-]+(?::[A-Za-z0-9-]+)?)/;
 const PROJECT_PKGS_RE = /^packages\s*:\s*(.*)$/i;
-const TRACKED_KEYS = new Set(['import', 'hs-source-dirs', 'main-is', 'build-depends']);
+const TRACKED_KEYS = new Set(['import', 'hs-source-dirs', 'main-is', 'other-modules', 'build-depends']);
 
 const extractDepNames = (rawDeps: readonly string[]): ReadonlySet<string> =>
   new Set(
@@ -109,9 +109,10 @@ const toSuiteInfo =
   (sec: RawSection): TestSuiteInfo => {
     const imps = collectField(sec, 'import').flatMap(splitTokens);
     const dirs = [...resolveCommonField(commons, imps, 'hs-source-dirs'), ...collectField(sec, 'hs-source-dirs')].flatMap(splitTokens);
+    const mods = [...resolveCommonField(commons, imps, 'other-modules'), ...collectField(sec, 'other-modules')].flatMap(splitTokens);
     const deps = [...resolveCommonField(commons, imps, 'build-depends'), ...collectField(sec, 'build-depends')];
     const mainIs = collectField(sec, 'main-is').slice(-1)[0] ?? cfg.cabal.defaultMainIs;
-    return makeSuite({ name: sec.name, packageName: pkgName, packageDir: path.dirname(cabalFile), cabalFile, sourceDirs: dirs.length > 0 ? dirs : cfg.cabal.defaultSourceDirs, mainIs, framework: inferTestFramework(cfg)(deps) });
+    return makeSuite({ name: sec.name, packageName: pkgName, packageDir: path.dirname(cabalFile), cabalFile, sourceDirs: dirs.length > 0 ? dirs : cfg.cabal.defaultSourceDirs, mainIs, otherModules: mods, framework: inferTestFramework(cfg)(deps) });
   };
 
 export const parseCabalFile =
@@ -140,3 +141,14 @@ export const parseCabalProjectPackages =
   (cfg: RunnerYamlConfig) =>
   (content: string): readonly string[] =>
     splitLines(content).map(stripComment(cfg.cabal.commentPrefix)).filter((l) => l.trim().length > 0).reduce(stepProjectLine, { inPkgs: false, entries: [] }).entries;
+
+const toPosixRel = (dir: string, file: string): string => path.relative(dir, file).replaceAll('\\', '/');
+
+const matchesSuiteModule = (suite: TestSuiteInfo, mainRel: string, modSet: ReadonlySet<string>) => (file: string): boolean =>
+  suite.sourceDirs.some((d) => {
+    const rel = toPosixRel(path.resolve(suite.packageDir, d), file);
+    return !rel.startsWith('..') && (rel === mainRel || modSet.has(rel.replace(/\.(?:l?hs)$/, '')));
+  });
+
+export const filterSuiteFiles = (suite: TestSuiteInfo) => (files: readonly string[]): readonly string[] =>
+  suite.otherModules.length === 0 ? files : files.filter(matchesSuiteModule(suite, suite.mainIs.replace(/^\.\//, '').replaceAll('\\', '/'), new Set(suite.otherModules.map((m) => m.replaceAll('.', '/')))));

@@ -42,6 +42,7 @@ const QUOTED_LINE_RE = /^\s*"([^"]+)"/;
 const TASTY_OK_RE = /^(\s*)(.+?):\s+OK(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const TASTY_FAIL_RE = /^(\s*)(.+?):\s+FAIL(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const CUSTOM_NODE_RE = /\b(?:assertEqual|testCase|TestCase)\s+"([^"]+)"/;
+const CUSTOM_DYNAMIC_RE = /\b(?:assertEqual|testCase|TestCase)\s+\(\s*"([^"]+)"\s*(?:\+\+|<>)/;
 const CUSTOM_PASS_RE = /^\[PASS\]\s+(.+?)(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const CUSTOM_DIFF_RE = /^\[FAIL\]\s+(.+?):\s+expected\s+(.+?),\s+got\s+(.+)$/;
 const CUSTOM_FAIL_RE = /^\[FAIL\]\s+(.+?):\s+(.+)$/;
@@ -267,12 +268,21 @@ const parseCustomFail = (line: string): O.Option<TestCaseResult> =>
 const parseCustomLine = (cfg: RunnerYamlConfig) => (rawLine: string): O.Option<TestCaseResult> =>
   pipe(rawLine.trim(), (line) => pipe(parseCustomPass(cfg)(line), O.alt(() => parseCustomDiff(line)), O.alt(() => parseCustomFail(line))));
 
+const matchCustomLine = (filePath: string) => (line: string, i: number): O.Option<DiscoveredTest> =>
+  line.trimStart().startsWith('--')
+    ? O.none
+    : pipe(
+        execRegex(CUSTOM_NODE_RE)(line),
+        O.map((m) => makeDiscoveredTest(`${filePath}:${i}:${m[1]!}`, m[1]!, m[1]!, filePath, i)),
+        O.alt(() => pipe(execRegex(CUSTOM_DYNAMIC_RE)(line), O.map((m) => makeDiscoveredTest(`${filePath}:${i}:${m[1]!}`, `${m[1]!}*`, m[1]!, filePath, i, [], true)))),
+      );
+
 export class CustomTestAdapter implements ITestFrameworkAdapter {
   readonly framework = 'custom' as const;
   constructor(private readonly config: RunnerYamlConfig) {}
 
   discoverInFile = (filePath: string, content: string): readonly DiscoveredTest[] =>
-    pipe(splitLines(content).map((line, i): O.Option<DiscoveredTest> => line.trimStart().startsWith('--') ? O.none : pipe(execRegex(CUSTOM_NODE_RE)(line), O.map((m) => makeDiscoveredTest(`${filePath}:${i}:${m[1]!}`, m[1]!, m[1]!, filePath, i)))), RA.compact);
+    pipe(splitLines(content).map(matchCustomLine(filePath)), RA.compact);
 
   parseListOutput = (): readonly DiscoveredTest[] => [];
 
