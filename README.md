@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/ci.yml)
 [![Publish Extension](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/publish.yml/badge.svg)](https://github.com/arjunswaj/vscode-haskell-test-runner/actions/workflows/publish.yml)
-[![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/arjun-shekar.haskell-test-runner)](https://marketplace.visualstudio.com/items?itemName=arjun-shekar.haskell-test-runner)
+[![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/arjunswaj.haskell-test-runner)](https://marketplace.visualstudio.com/items?itemName=arjunswaj.haskell-test-runner)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
 Native VS Code Testing sidebar, gutter play buttons, watch mode, and rich failure diffs for Haskell Cabal projects.
