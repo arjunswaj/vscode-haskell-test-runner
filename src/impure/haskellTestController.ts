@@ -86,6 +86,7 @@ export class HaskellTestController implements vscode.Disposable {
   private readonly meta = new WeakMap<vscode.TestItem, TestNodeMeta>();
   private readonly disposables: vscode.Disposable[] = [];
   private timer: O.Option<ReturnType<typeof setTimeout>> = O.none;
+  private refreshGen = 0;
 
   constructor(
     private readonly buildTools: readonly IBuildTool[],
@@ -101,10 +102,11 @@ export class HaskellTestController implements vscode.Disposable {
   }
 
   refreshAll = async (token?: vscode.CancellationToken): Promise<void> => {
+    const gen = ++this.refreshGen;
     this.controller.items.replace([]);
     const settings = readSettings(this.config);
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      if (!token?.isCancellationRequested) await this.discoverFolder(folder.uri.fsPath, settings)();
+      if (!token?.isCancellationRequested) await this.discoverFolder(folder.uri.fsPath, settings, gen)();
     }
   };
 
@@ -131,44 +133,51 @@ export class HaskellTestController implements vscode.Disposable {
     return new NullBuildTool();
   };
 
-  private discoverFolder = (root: string, settings: vsSettings): T.Task<void> =>
+  private discoverFolder = (root: string, settings: vsSettings, gen: number): T.Task<void> =>
     pipe(
       T.Do,
       T.bind('tool', () => () => this.selectBuildTool(root, settings.buildTool)),
+      T.tap(({ tool }) => T.fromIO(() => this.output.appendLine(tool instanceof NullBuildTool ? `No build tool detected in ${root}` : `Using ${tool.kind} in ${root}`))),
       T.flatMap(({ tool }) =>
         pipe(
           tool.discoverPackages(root),
           TE.matchE(
             (err) => T.fromIO(() => this.output.appendLine(`Discovery error (${root}): ${err.message}`)),
-            (pkgs) => () => this.populatePackages(root, tool, pkgs, settings),
+            (pkgs) => () => this.populatePackages(root, tool, pkgs, settings, gen),
           ),
         ),
       ),
     );
 
-  private populatePackages = async (root: string, tool: IBuildTool, pkgs: readonly HaskellPackage[], settings: vsSettings): Promise<void> => {
+  private populatePackages = async (root: string, tool: IBuildTool, pkgs: readonly HaskellPackage[], settings: vsSettings, gen: number): Promise<void> => {
     for (const pkg of pkgs.filter((p) => p.testSuites.length > 0)) {
+      this.output.appendLine(`Discovered ${pkg.name}: ${pkg.testSuites.length} suite(s)`);
       const pkgItem = this.controller.createTestItem(`pkg:${pkg.cabalFile}`, pkg.name, vscode.Uri.file(pkg.cabalFile));
       this.meta.set(pkgItem, { kind: 'package', workspaceRoot: root, buildTool: tool, suite: O.none, fullName: O.none });
-      for (const suite of pkg.testSuites) pkgItem.children.add(await this.buildSuiteItem(root, tool, suite, settings));
+      for (const suite of pkg.testSuites) {
+        const suiteItem = await this.buildSuiteItem(root, tool, suite);
+        pkgItem.children.add(suiteItem);
+        if (settings.runtimeDiscovery) void this.mergeRuntimeNodes(root, tool, suite, settings, suiteItem, gen);
+      }
       this.controller.items.add(pkgItem);
     }
   };
 
-  private buildSuiteItem = async (root: string, tool: IBuildTool, suite: TestSuiteInfo, settings: vsSettings): Promise<vscode.TestItem> => {
+  private buildSuiteItem = async (root: string, tool: IBuildTool, suite: TestSuiteInfo): Promise<vscode.TestItem> => {
     const suiteItem = this.controller.createTestItem(`suite:${suite.cabalFile}:${suite.name}`, `${suite.name} (${suite.framework})`, vscode.Uri.file(suite.cabalFile));
     this.meta.set(suiteItem, { kind: 'suite', workspaceRoot: root, buildTool: tool, suite: O.some(suite), fullName: O.none });
     for (const filePath of await this.findSuiteFiles(suite)) pipe(await this.buildFileItem(root, tool, suite, filePath), O.map((item) => suiteItem.children.add(item)));
-    if (settings.runtimeDiscovery) await this.mergeRuntimeNodes(root, tool, suite, settings, suiteItem);
     return suiteItem;
   };
 
-  private mergeRuntimeNodes = async (root: string, tool: IBuildTool, suite: TestSuiteInfo, settings: vsSettings, suiteItem: vscode.TestItem): Promise<void> => {
+  private mergeRuntimeNodes = async (root: string, tool: IBuildTool, suite: TestSuiteInfo, settings: vsSettings, suiteItem: vscode.TestItem, gen: number): Promise<void> => {
     const cmdOpt = tool.buildListCommand(makeRunRequest({ workspaceRoot: root, suite, commandPrefix: settings.commandPrefix, executablePath: executablePathFor(tool, settings) }));
     if (O.isNone(cmdOpt)) return;
+    this.output.appendLine(`Runtime discovery (${suite.name}): ${cmdOpt.value.command} ${cmdOpt.value.args.join(' ')}`);
     const res = await this.processRunner.run(cmdOpt.value, { onStdout: () => {}, onStderr: () => {} })();
+    if (gen !== this.refreshGen) return;
     const existing = new Set(collectLeaves(suiteItem).map((l) => pipe(O.fromNullable(this.meta.get(l)), O.flatMap((m) => m.fullName), O.getOrElse(() => l.label))));
-    pipe(res, E.filterOrElse((p) => p.exitCode === 0, () => new Error('list failed')), E.map((p) => this.frameworks.get(suite.framework).parseListOutput(suite.cabalFile, `${p.stdout}\n${p.stderr}`).map(filterMissingNodes(existing)).filter(O.isSome).map((o) => o.value).forEach((n) => suiteItem.children.add(this.toTestItem(n, root, tool, suite)))));
+    pipe(res, E.filterOrElse((p) => p.exitCode === 0, (p) => new Error(`list exited ${p.exitCode}`)), E.match((err) => this.output.appendLine(`Runtime discovery skipped (${suite.name}): ${err.message}`), (p) => this.frameworks.get(suite.framework).parseListOutput(suite.cabalFile, `${p.stdout}\n${p.stderr}`).map(filterMissingNodes(existing)).filter(O.isSome).map((o) => o.value).forEach((n) => suiteItem.children.add(this.toTestItem(n, root, tool, suite)))));
   };
 
   private findSuiteFiles = async (suite: TestSuiteInfo): Promise<readonly string[]> => {

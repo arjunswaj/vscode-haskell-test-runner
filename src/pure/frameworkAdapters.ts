@@ -32,10 +32,13 @@ interface TastyState {
 }
 
 const HSPEC_NODE_RE = /(?:^|[\s=[,(])(describe|context|it|prop)\s+"([^"]+)"/;
+const HSPEC_KW_RE = /(?:^|[\s=[,(])(describe|context|it|prop)\s*$/;
 const HSPEC_PASS_RE = /^(\s*)(.+?)\s+\[(?:✔|✓|\+)\](?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const HSPEC_FAIL_RE = /^(\s*)(.+?)\s+\[(?:✘|×|x|X|-)\](?:\[\d+\])?(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const HSPEC_HDR_RE = /^\s*\d+\)\s+(.+)$/;
-const TASTY_NODE_RE = /(?:^|[\s=[,(])(testGroup|testCase|testProperty)\s+"([^"]+)"/;
+const TASTY_NODE_RE = /(?:^|[\s=[,(])(testGroup|testCase|testProperty|goldenVsString|goldenVsStringDiff)\s+"([^"]+)"/;
+const TASTY_KW_RE = /(?:^|[\s=[,(])(testGroup|testCase|testProperty|goldenVsString|goldenVsStringDiff)\s*$/;
+const QUOTED_LINE_RE = /^\s*"([^"]+)"/;
 const TASTY_OK_RE = /^(\s*)(.+?):\s+OK(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const TASTY_FAIL_RE = /^(\s*)(.+?):\s+FAIL(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const CUSTOM_NODE_RE = /\b(?:assertEqual|testCase|TestCase)\s+"([^"]+)"/;
@@ -67,16 +70,28 @@ const linesAfterRunning = (output: string): readonly string[] => {
   return idx === -1 ? lines : lines.slice(idx + 1);
 };
 
+const matchNextLineNode = (kwRe: RegExp, groups: readonly string[], line: string, nextLine: string | undefined, i: number): O.Option<DiscoveredMatch> =>
+  pipe(
+    O.Do,
+    O.bind('kw', () => execRegex(kwRe)(line)),
+    O.bind('next', () => O.fromNullable(nextLine)),
+    O.bind('q', ({ next }) => execRegex(QUOTED_LINE_RE)(next)),
+    O.map(({ kw, q }) => ({ label: q[1]!, line: i, indent: indentOf(line), isGroup: groups.includes(kw[1]!) })),
+  );
+
+const matchNodeAt = (re: RegExp, kwRe: RegExp, groups: readonly string[], lines: readonly string[]) => (line: string, i: number): O.Option<DiscoveredMatch> =>
+  line.trimStart().startsWith('--')
+    ? O.none
+    : pipe(
+        execRegex(re)(line),
+        O.map((m): DiscoveredMatch => ({ label: m[2]!, line: i, indent: indentOf(line), isGroup: groups.includes(m[1]!) })),
+        O.alt(() => matchNextLineNode(kwRe, groups, line, lines[i + 1], i)),
+      );
+
 const discoverNodes =
-  (re: RegExp, groups: readonly string[], sep: string) =>
+  (re: RegExp, kwRe: RegExp, groups: readonly string[], sep: string) =>
   (filePath: string, content: string): readonly DiscoveredTest[] =>
-    pipe(
-      splitLines(content).map((line, i): O.Option<DiscoveredMatch> =>
-        line.trimStart().startsWith('--') ? O.none : pipe(execRegex(re)(line), O.map((m) => ({ label: m[2]!, line: i, indent: indentOf(line), isGroup: groups.includes(m[1]!) }))),
-      ),
-      RA.compact,
-      buildTestTree(sep)(filePath),
-    );
+    pipe(splitLines(content), (lines) => pipe(lines.map(matchNodeAt(re, kwRe, groups, lines)), RA.compact, buildTestTree(sep)(filePath)));
 
 const pushGroup = (stack: readonly GroupFrame[], indent: number, label: string): readonly GroupFrame[] =>
   [...popWhileIndent(stack, indent), { indent, label }];
@@ -163,7 +178,7 @@ export class HspecAdapter implements ITestFrameworkAdapter {
   constructor(private readonly config: RunnerYamlConfig) {}
 
   discoverInFile = (filePath: string, content: string): readonly DiscoveredTest[] =>
-    discoverNodes(HSPEC_NODE_RE, this.config.frameworks.hspec.groupKeywords ?? [], this.config.frameworks.hspec.separator)(filePath, content);
+    discoverNodes(HSPEC_NODE_RE, HSPEC_KW_RE, this.config.frameworks.hspec.groupKeywords ?? [], this.config.frameworks.hspec.separator)(filePath, content);
 
   parseListOutput = (suiteCabalFile: string, output: string): readonly DiscoveredTest[] => {
     const lines = linesAfterRunning(output).filter((l) => isGroupHeader(this.config.frameworks.hspec, l));
@@ -221,7 +236,7 @@ export class TastyAdapter implements ITestFrameworkAdapter {
   constructor(private readonly config: RunnerYamlConfig) {}
 
   discoverInFile = (filePath: string, content: string): readonly DiscoveredTest[] =>
-    discoverNodes(TASTY_NODE_RE, this.config.frameworks.tasty.groupKeywords ?? [], this.config.frameworks.tasty.separator)(filePath, content);
+    discoverNodes(TASTY_NODE_RE, TASTY_KW_RE, this.config.frameworks.tasty.groupKeywords ?? [], this.config.frameworks.tasty.separator)(filePath, content);
 
   parseListOutput = (suiteCabalFile: string, output: string): readonly DiscoveredTest[] =>
     pipe(linesAfterRunning(output).filter((l) => isGroupHeader(this.config.frameworks.tasty, l)).map((l) => l.trim()), buildPathTree(this.config.frameworks.tasty.separator)(suiteCabalFile));

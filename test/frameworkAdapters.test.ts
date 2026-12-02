@@ -36,6 +36,24 @@ describe('FrameworkRegistry & adapters', () => {
       expectedFullName: 'Day 01: part1',
       expectedLine: 1,
     },
+    {
+      framework: 'tasty',
+      source: 'spec =\n  testGroup\n    "AppError"\n    [ testCase "renders error" $ pure ()\n    ]\n',
+      expectedFullName: 'AppError.renders error',
+      expectedLine: 3,
+    },
+    {
+      framework: 'tasty',
+      source: 'spec = testGroup "Golden"\n  [ goldenVsString "midi" "golden.mid" act\n  ]\n',
+      expectedFullName: 'Golden.midi',
+      expectedLine: 1,
+    },
+    {
+      framework: 'hspec',
+      source: 'spec =\n  describe\n    "Day01" $ do\n      it "matches" $ pure ()\n',
+      expectedFullName: 'Day01/matches',
+      expectedLine: 3,
+    },
   ];
 
   for (const tc of discoveryCases) {
