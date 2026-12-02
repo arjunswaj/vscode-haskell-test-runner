@@ -32,10 +32,13 @@ interface TastyState {
 }
 
 const HSPEC_NODE_RE = /(?:^|[\s=[,(])(describe|context|it|prop)\s+"([^"]+)"/;
+const HSPEC_KW_RE = /(?:^|[\s=[,(])(describe|context|it|prop)\s*$/;
 const HSPEC_PASS_RE = /^(\s*)(.+?)\s+\[(?:✔|✓|\+)\](?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const HSPEC_FAIL_RE = /^(\s*)(.+?)\s+\[(?:✘|×|x|X|-)\](?:\[\d+\])?(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const HSPEC_HDR_RE = /^\s*\d+\)\s+(.+)$/;
-const TASTY_NODE_RE = /(?:^|[\s=[,(])(testGroup|testCase|testProperty)\s+"([^"]+)"/;
+const TASTY_NODE_RE = /(?:^|[\s=[,(])(testGroup|testCase|testProperty|goldenVsString|goldenVsStringDiff)\s+"([^"]+)"/;
+const TASTY_KW_RE = /(?:^|[\s=[,(])(testGroup|testCase|testProperty|goldenVsString|goldenVsStringDiff)\s*$/;
+const QUOTED_LINE_RE = /^\s*"([^"]+)"/;
 const TASTY_OK_RE = /^(\s*)(.+?):\s+OK(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const TASTY_FAIL_RE = /^(\s*)(.+?):\s+FAIL(?:\s+\((\d+(?:\.\d+)?)(ms|s)\))?\s*$/;
 const CUSTOM_NODE_RE = /\b(?:assertEqual|testCase|TestCase)\s+"([^"]+)"/;
@@ -45,7 +48,9 @@ const CUSTOM_FAIL_RE = /^\[FAIL\]\s+(.+?):\s+(.+)$/;
 const EXPECTED_RE = /^\s*expected:\s*(.+)$/;
 const GOT_RE = /^\s*but got:\s*(.+)$/;
 const LOCATION_RE = /^\s*([^\s:]+\.l?hs):(\d+):(\d+):?\s*$/;
-const RUNNING_RE = /^Test suite .*: RUNNING\.\.\.$/;
+const RUNNING_RE = /^(?:Test suite .*: RUNNING\.\.\.|[^\s>]+>\s+test\s+\(suite:.*\))$/;
+const STACK_SUITE_RE = /^([^\s>]+>\s)test\s+\(suite:.*\)$/;
+const STACK_LOG_RE = /^[^\s>]+>\s/;
 const HSPEC_COUNT_RE = /^\d+ examples?, \d+ failures?$/;
 
 const parseDurationMs = (cfg: RunnerYamlConfig, val?: string, unit?: string): O.Option<number> =>
@@ -60,22 +65,43 @@ const parseLocation = (cfg: RunnerYamlConfig, line: string): O.Option<SourceLoca
     O.map((m) => makeSourceLocation(m[1]!, Math.max(0, Number(m[2]!) - cfg.parsing.oneBasedOffset), Math.max(0, Number(m[3]!) - cfg.parsing.oneBasedOffset))),
   );
 
-const linesAfterRunning = (output: string): readonly string[] => {
+const stripStackPrefixAfter = (lines: readonly string[], idx: number, prefix: string): readonly string[] =>
+  lines.map((l, i) => (i > idx && l.startsWith(prefix) ? l.slice(prefix.length) : l));
+
+const normalizeStackLines = (output: string): readonly string[] => {
   const lines = splitLines(stripAnsi(output));
+  const idx = lines.findIndex((l) => STACK_SUITE_RE.test(l.trimStart()));
+  return idx === -1 ? lines : stripStackPrefixAfter(lines, idx, STACK_SUITE_RE.exec(lines[idx]!.trimStart())![1]!);
+};
+
+const linesAfterRunning = (output: string): readonly string[] => {
+  const lines = normalizeStackLines(output);
   const idx = lines.findIndex((l) => RUNNING_RE.test(l.trim()));
   return idx === -1 ? lines : lines.slice(idx + 1);
 };
 
+const matchNextLineNode = (kwRe: RegExp, groups: readonly string[], line: string, nextLine: string | undefined, i: number): O.Option<DiscoveredMatch> =>
+  pipe(
+    O.Do,
+    O.bind('kw', () => execRegex(kwRe)(line)),
+    O.bind('next', () => O.fromNullable(nextLine)),
+    O.bind('q', ({ next }) => execRegex(QUOTED_LINE_RE)(next)),
+    O.map(({ kw, q }) => ({ label: q[1]!, line: i, indent: indentOf(line), isGroup: groups.includes(kw[1]!) })),
+  );
+
+const matchNodeAt = (re: RegExp, kwRe: RegExp, groups: readonly string[], lines: readonly string[]) => (line: string, i: number): O.Option<DiscoveredMatch> =>
+  line.trimStart().startsWith('--')
+    ? O.none
+    : pipe(
+        execRegex(re)(line),
+        O.map((m): DiscoveredMatch => ({ label: m[2]!, line: i, indent: indentOf(line), isGroup: groups.includes(m[1]!) })),
+        O.alt(() => matchNextLineNode(kwRe, groups, line, lines[i + 1], i)),
+      );
+
 const discoverNodes =
-  (re: RegExp, groups: readonly string[], sep: string) =>
+  (re: RegExp, kwRe: RegExp, groups: readonly string[], sep: string) =>
   (filePath: string, content: string): readonly DiscoveredTest[] =>
-    pipe(
-      splitLines(content).map((line, i): O.Option<DiscoveredMatch> =>
-        line.trimStart().startsWith('--') ? O.none : pipe(execRegex(re)(line), O.map((m) => ({ label: m[2]!, line: i, indent: indentOf(line), isGroup: groups.includes(m[1]!) }))),
-      ),
-      RA.compact,
-      buildTestTree(sep)(filePath),
-    );
+    pipe(splitLines(content), (lines) => pipe(lines.map(matchNodeAt(re, kwRe, groups, lines)), RA.compact, buildTestTree(sep)(filePath)));
 
 const pushGroup = (stack: readonly GroupFrame[], indent: number, label: string): readonly GroupFrame[] =>
   [...popWhileIndent(stack, indent), { indent, label }];
@@ -86,7 +112,7 @@ const joinFrame = (stack: readonly GroupFrame[], sep: string, label: string): st
 const isGroupHeader = (settings: FrameworkSettings, line: string): boolean => {
   const t = line.trim();
   const prefixes = settings.nonGroupPrefixes ?? [];
-  return t.length > 0 && !prefixes.some((p) => t.startsWith(p)) && !HSPEC_COUNT_RE.test(t) && !t.includes('out of');
+  return t.length > 0 && !STACK_LOG_RE.test(t) && !prefixes.some((p) => t.startsWith(p)) && !HSPEC_COUNT_RE.test(t) && !t.includes('out of');
 };
 
 const emptyDetail = (location: O.Option<SourceLocation> = O.none): FailureDetail => ({ msgs: [], expected: O.none, actual: O.none, location });
@@ -162,7 +188,7 @@ export class HspecAdapter implements ITestFrameworkAdapter {
   constructor(private readonly config: RunnerYamlConfig) {}
 
   discoverInFile = (filePath: string, content: string): readonly DiscoveredTest[] =>
-    discoverNodes(HSPEC_NODE_RE, this.config.frameworks.hspec.groupKeywords ?? [], this.config.frameworks.hspec.separator)(filePath, content);
+    discoverNodes(HSPEC_NODE_RE, HSPEC_KW_RE, this.config.frameworks.hspec.groupKeywords ?? [], this.config.frameworks.hspec.separator)(filePath, content);
 
   parseListOutput = (suiteCabalFile: string, output: string): readonly DiscoveredTest[] => {
     const lines = linesAfterRunning(output).filter((l) => isGroupHeader(this.config.frameworks.hspec, l));
@@ -171,7 +197,7 @@ export class HspecAdapter implements ITestFrameworkAdapter {
 
   parseOutput = (output: string): readonly TestCaseResult[] => {
     const init: HspecState = { stack: [], results: [], failures: {}, inFailures: false, activeFailure: O.none, pendingLocation: O.none };
-    const final = splitLines(stripAnsi(output)).reduce(stepHspecLine(this.config), init);
+    const final = normalizeStackLines(output).reduce(stepHspecLine(this.config), init);
     return final.results.map(attachHspecFailure(final.failures));
   };
 }
@@ -220,13 +246,13 @@ export class TastyAdapter implements ITestFrameworkAdapter {
   constructor(private readonly config: RunnerYamlConfig) {}
 
   discoverInFile = (filePath: string, content: string): readonly DiscoveredTest[] =>
-    discoverNodes(TASTY_NODE_RE, this.config.frameworks.tasty.groupKeywords ?? [], this.config.frameworks.tasty.separator)(filePath, content);
+    discoverNodes(TASTY_NODE_RE, TASTY_KW_RE, this.config.frameworks.tasty.groupKeywords ?? [], this.config.frameworks.tasty.separator)(filePath, content);
 
   parseListOutput = (suiteCabalFile: string, output: string): readonly DiscoveredTest[] =>
     pipe(linesAfterRunning(output).filter((l) => isGroupHeader(this.config.frameworks.tasty, l)).map((l) => l.trim()), buildPathTree(this.config.frameworks.tasty.separator)(suiteCabalFile));
 
   parseOutput = (output: string): readonly TestCaseResult[] =>
-    splitLines(stripAnsi(output)).reduce(stepTastyLine(this.config), { stack: [], results: [], pendingFail: O.none }).results;
+    normalizeStackLines(output).reduce(stepTastyLine(this.config), { stack: [], results: [], pendingFail: O.none }).results;
 }
 
 const parseCustomPass = (cfg: RunnerYamlConfig) => (line: string): O.Option<TestCaseResult> =>
@@ -251,7 +277,7 @@ export class CustomTestAdapter implements ITestFrameworkAdapter {
   parseListOutput = (): readonly DiscoveredTest[] => [];
 
   parseOutput = (output: string): readonly TestCaseResult[] =>
-    pipe(splitLines(stripAnsi(output)).map(parseCustomLine(this.config)), RA.compact);
+    pipe(normalizeStackLines(output).map(parseCustomLine(this.config)), RA.compact);
 }
 
 export class FrameworkRegistry {

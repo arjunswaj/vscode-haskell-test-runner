@@ -1,8 +1,8 @@
 {
   "name": "haskell-test-runner",
   "displayName": "Haskell Test Runner",
-  "description": "Run and watch Haskell Cabal test suites (Hspec, Tasty, and custom runners) in the VS Code Testing sidebar.",
-  "version": "1.0.2",
+  "description": "Run and watch Haskell Cabal and Stack test suites (Hspec, Tasty, and custom runners) in the VS Code Testing sidebar.",
+  "version": "1.1.0",
   "publisher": "arjunswaj",
   "author": {
     "name": "Arjun Shekar Bharadwaj"
@@ -20,6 +20,8 @@
   "keywords": [
     "haskell",
     "cabal",
+    "stack",
+    "hpack",
     "hspec",
     "tasty",
     "testing",
@@ -37,6 +39,8 @@
   "activationEvents": [
     "workspaceContains:**/*.cabal",
     "workspaceContains:**/cabal.project",
+    "workspaceContains:**/stack.yaml",
+    "workspaceContains:**/package.yaml",
     "onLanguage:haskell"
   ],
   "main": "./dist/extension.js",
@@ -55,7 +59,8 @@
           "type": "string",
           "enum": [
             "auto",
-            "cabal"
+            "cabal",
+            "stack"
           ],
           "default": "auto",
           "description": "Build tool used to discover and run Haskell tests."
@@ -69,6 +74,11 @@
           "type": "string",
           "default": "cabal",
           "description": "Path to the cabal executable."
+        },
+        "haskellTestRunner.stackPath": {
+          "type": "string",
+          "default": "stack",
+          "description": "Path to the stack executable."
         },
         "haskellTestRunner.extraTestArgs": {
           "type": "array",

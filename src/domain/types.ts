@@ -72,7 +72,9 @@ export interface FrameworkSettings {
   readonly separator: string;
   readonly groupKeywords?: readonly string[];
   readonly filterArgs?: readonly string[];
+  readonly stackFilterArgs?: readonly string[];
   readonly listArgs?: readonly string[];
+  readonly stackListArgs?: readonly string[];
   readonly nonGroupPrefixes?: readonly string[];
 }
 
@@ -83,7 +85,7 @@ export interface RunnerYamlConfig {
     readonly outputChannel: string;
     readonly debounceMs: number;
     readonly watchDebounceMs: number;
-    readonly watchers: { readonly cabal: string; readonly haskell: string };
+    readonly watchers: { readonly cabal: string; readonly stack: string; readonly haskell: string };
     readonly outputLineEnding: string;
   };
   readonly parsing: {
@@ -104,6 +106,13 @@ export interface RunnerYamlConfig {
     readonly defaultMainIs: string;
     readonly defaultTestArgs: readonly string[];
     readonly commentPrefix: string;
+  };
+  readonly stack: {
+    readonly executable: string;
+    readonly projectFile: string;
+    readonly packageFile: string;
+    readonly defaultPackages: readonly string[];
+    readonly defaultTestArgs: readonly string[];
   };
   readonly frameworks: {
     readonly defaultFramework: TestFramework;

@@ -9,6 +9,7 @@ import { FrameworkRegistry } from '../pure/frameworkAdapters.js';
 import { CabalBuildTool } from './cabalBuildTool.js';
 import { HaskellTestController } from './haskellTestController.js';
 import { NodeProcessRunner } from './nodeProcessRunner.js';
+import { StackBuildTool } from './stackBuildTool.js';
 import { YamlConfigLoader } from './yamlConfigLoader.js';
 
 export interface AppCradle {
@@ -27,7 +28,7 @@ export const createAppContainer = (output: vscode.OutputChannel): AwilixContaine
   createContainer<AppCradle>({ injectionMode: InjectionMode.PROXY }).register({
     output: asValue(output),
     config: asFunction(loadConfigOrThrow).singleton(),
-    buildTools: asFunction(({ config }: AppCradle) => [new CabalBuildTool(config)]).singleton(),
+    buildTools: asFunction(({ config }: AppCradle) => [new StackBuildTool(config), new CabalBuildTool(config)]).singleton(),
     frameworks: asFunction(({ config }: AppCradle) => new FrameworkRegistry(config)).singleton(),
     processRunner: asFunction(({ config }: AppCradle) => new NodeProcessRunner(config)).singleton(),
     controller: asFunction(
