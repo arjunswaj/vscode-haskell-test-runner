@@ -5,6 +5,10 @@ on:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -25,9 +29,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Test and publish to VS Code Marketplace inside dev container
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      - name: Test and publish via OIDC Trusted Publishing inside dev container
         run: |
-          docker run --rm -e VSCE_PAT -v "${{ github.workspace }}:/workspace" -w /workspace hs-test-runner-ci:local \
-            bash -lc "npm ci && npm run typecheck && npm test && npm run build && npx --yes @vscode/vsce publish --no-dependencies --allow-missing-repository"
+          docker run --rm \
+            -e GITHUB_ACTIONS \
+            -e ACTIONS_ID_TOKEN_REQUEST_URL \
+            -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace \
+            hs-test-runner-ci:local \
+            bash -lc "npm ci && npm run typecheck && npm run test:ci && npm run build && npx --yes @vscode/vsce publish --oidc --no-dependencies"
