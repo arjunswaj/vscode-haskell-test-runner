@@ -1,0 +1,39 @@
+name: vscode-haskell-test-runner
+
+# Everything in this repo runs in Docker. The host only runs `docker compose`
+# and `./exec.sh` (or `.devcontainer/exec.sh`); it never runs node or npm.
+#
+#   docker compose --profile dev up -d --build dev   # start/rebuild dev container
+#   docker compose --profile dev down                # stop and remove container
+
+services:
+  dev:
+    profiles: ["dev"]
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    image: hs-test-runner-dev:local
+    init: true
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+    environment:
+      SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
+      GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
+    ulimits:
+      nofile:
+        soft: 131072
+        hard: 131072
+    volumes:
+      - .:/workspace
+      - node-modules:/workspace/node_modules
+      - npm-cache:/root/.npm
+      - ${HOME}/.gitconfig:/root/.gitconfig:ro
+      - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+
+volumes:
+  # Explicit names so the VS Code dev container and the Compose `dev` service
+  # share one node_modules volume and npm cache without polluting the host.
+  node-modules:
+    name: hs-test-runner-node-modules
+  npm-cache:
+    name: hs-test-runner-npm-cache

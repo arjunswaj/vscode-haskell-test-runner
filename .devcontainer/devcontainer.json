@@ -1,0 +1,34 @@
+{
+  "name": "vscode-haskell-test-runner",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspace",
+  "mounts": [
+    "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+    "source=hs-test-runner-node-modules,target=/workspace/node_modules,type=volume",
+    "source=hs-test-runner-npm-cache,target=/root/.npm,type=volume",
+    "source=${localEnv:HOME}/.gitconfig,target=/root/.gitconfig,type=bind,readonly",
+    "source=/run/host-services/ssh-auth.sock,target=/run/host-services/ssh-auth.sock,type=bind"
+  ],
+  "containerEnv": {
+    "SSH_AUTH_SOCK": "/run/host-services/ssh-auth.sock",
+    "GIT_SSH_COMMAND": "ssh -o StrictHostKeyChecking=accept-new"
+  },
+  "runArgs": ["--ulimit", "nofile=131072:131072"],
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "files.eol": "\n",
+        "terminal.integrated.defaultProfile.linux": "bash"
+      },
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "usernamehw.errorlens",
+        "shd101wyy.markdown-preview-enhanced"
+      ]
+    }
+  },
+  "postCreateCommand": "bash /workspace/.devcontainer/post-create.sh"
+}
