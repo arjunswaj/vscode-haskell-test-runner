@@ -85,6 +85,22 @@ describe('FrameworkRegistry & adapters', () => {
       expectedFailName: 'matches',
       expectedLocation: O.none,
     },
+    {
+      framework: 'hspec',
+      output: 'demo> test (suite: demo-test)\nDay01\n  parses [✔] (4ms)\n  matches [✘]\nFailures:\n\n  test/Day01Spec.hs:6:5:\n  1) Day01.matches\n       expected: 186276\n        but got: 0\n\ndemo> Test suite demo-test failed\nCompleted 2 action(s).\n',
+      expectedPassName: 'Day01/parses',
+      expectedPassDurationMs: O.some(4),
+      expectedFailName: 'Day01/matches',
+      expectedLocation: O.some(makeSourceLocation('test/Day01Spec.hs', 5, 4)),
+    },
+    {
+      framework: 'tasty',
+      output: 'demo> test (suite: demo-test)\nDay01\n  parses: OK (0.02s)\n  matches: FAIL\n    test/Day01Spec.hs:14:9:\n    expected: 186276\n     but got: 0\n\ndemo> Test suite demo-test failed\nCompleted 2 action(s).\n',
+      expectedPassName: 'Day01.parses',
+      expectedPassDurationMs: O.some(20),
+      expectedFailName: 'Day01.matches',
+      expectedLocation: O.some(makeSourceLocation('test/Day01Spec.hs', 13, 8)),
+    },
   ];
 
   for (const tc of outputCases) {
@@ -120,6 +136,16 @@ describe('FrameworkRegistry & adapters', () => {
     {
       framework: 'tasty',
       output: 'Test suite spec: RUNNING...\nDay01.parametrized.case 42\n',
+      expectedLeafFullName: 'Day01.parametrized.case 42',
+    },
+    {
+      framework: 'hspec',
+      output: 'demo> test (suite: demo-test)\n\nDay01\n  parametrized\n    case 42 [✔]\n\nFinished in 0.0001 seconds\ndemo> Test suite demo-test passed\nCompleted 2 action(s).\n',
+      expectedLeafFullName: 'Day01/parametrized/case 42',
+    },
+    {
+      framework: 'tasty',
+      output: 'demo> test (suite: demo-test)\nDay01.parametrized.case 42\ndemo> Test suite demo-test passed\nCompleted 2 action(s).\n',
       expectedLeafFullName: 'Day01.parametrized.case 42',
     },
   ];

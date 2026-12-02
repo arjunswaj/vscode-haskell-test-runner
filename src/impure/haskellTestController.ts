@@ -30,6 +30,7 @@ interface vsSettings {
   readonly buildTool: string;
   readonly commandPrefix: O.Option<string>;
   readonly cabalPath: O.Option<string>;
+  readonly stackPath: O.Option<string>;
   readonly extraArgs: readonly string[];
   readonly runtimeDiscovery: boolean;
 }
@@ -38,8 +39,11 @@ const optString = (s: string): O.Option<string> => (s.trim().length > 0 ? O.some
 
 const readSettings = (cfg: RunnerYamlConfig): vsSettings => {
   const vs = vscode.workspace.getConfiguration(cfg.controller.id);
-  return { buildTool: vs.get<string>('buildTool', 'auto'), commandPrefix: optString(vs.get<string>('commandPrefix', '')), cabalPath: optString(vs.get<string>('cabalPath', cfg.cabal.executable)), extraArgs: vs.get<string[]>('extraTestArgs', []), runtimeDiscovery: vs.get<boolean>('runtimeDiscovery', true) };
+  return { buildTool: vs.get<string>('buildTool', 'auto'), commandPrefix: optString(vs.get<string>('commandPrefix', '')), cabalPath: optString(vs.get<string>('cabalPath', cfg.cabal.executable)), stackPath: optString(vs.get<string>('stackPath', cfg.stack.executable)), extraArgs: vs.get<string[]>('extraTestArgs', []), runtimeDiscovery: vs.get<boolean>('runtimeDiscovery', true) };
 };
+
+const executablePathFor = (tool: IBuildTool, settings: vsSettings): O.Option<string> =>
+  tool.kind === 'stack' ? settings.stackPath : settings.cabalPath;
 
 const childrenArray = (item: vscode.TestItem): readonly vscode.TestItem[] => {
   const out: vscode.TestItem[] = [];
@@ -69,7 +73,7 @@ const toAbortSignal = (token: vscode.CancellationToken): { readonly signal: Abor
 };
 
 const isWatchedDoc = (cfg: RunnerYamlConfig, doc: vscode.TextDocument): boolean =>
-  [...cfg.cabal.haskellExtensions, cfg.cabal.cabalExtension].some((ext) => doc.uri.fsPath.endsWith(ext));
+  [...cfg.cabal.haskellExtensions, cfg.cabal.cabalExtension, cfg.stack.projectFile, cfg.stack.packageFile].some((s) => doc.uri.fsPath.endsWith(s));
 
 const filterMissingNodes = (existing: ReadonlySet<string>) => (node: DiscoveredTest): O.Option<DiscoveredTest> => {
   if (node.children.length === 0) return existing.has(node.fullName) ? O.none : O.some(node);
@@ -110,7 +114,7 @@ export class HaskellTestController implements vscode.Disposable {
   };
 
   private watchWorkspaceFiles = (): void => {
-    const watchers = [this.config.controller.watchers.cabal, this.config.controller.watchers.haskell].map((g) => vscode.workspace.createFileSystemWatcher(g));
+    const watchers = [this.config.controller.watchers.cabal, this.config.controller.watchers.stack, this.config.controller.watchers.haskell].map((g) => vscode.workspace.createFileSystemWatcher(g));
     watchers.forEach((w) => this.disposables.push(w, w.onDidChange(this.scheduleRefresh), w.onDidCreate(this.scheduleRefresh), w.onDidDelete(this.scheduleRefresh)));
   };
 
@@ -160,7 +164,7 @@ export class HaskellTestController implements vscode.Disposable {
   };
 
   private mergeRuntimeNodes = async (root: string, tool: IBuildTool, suite: TestSuiteInfo, settings: vsSettings, suiteItem: vscode.TestItem): Promise<void> => {
-    const cmdOpt = tool.buildListCommand(makeRunRequest({ workspaceRoot: root, suite, commandPrefix: settings.commandPrefix, executablePath: settings.cabalPath }));
+    const cmdOpt = tool.buildListCommand(makeRunRequest({ workspaceRoot: root, suite, commandPrefix: settings.commandPrefix, executablePath: executablePathFor(tool, settings) }));
     if (O.isNone(cmdOpt)) return;
     const res = await this.processRunner.run(cmdOpt.value, { onStdout: () => {}, onStderr: () => {} })();
     const existing = new Set(collectLeaves(suiteItem).map((l) => pipe(O.fromNullable(this.meta.get(l)), O.flatMap((m) => m.fullName), O.getOrElse(() => l.label))));
@@ -251,7 +255,7 @@ export class HaskellTestController implements vscode.Disposable {
       T.Do,
       T.let('leaves', () => group.items.flatMap(collectLeaves)),
       T.tap(({ leaves }) => T.fromIO(() => leaves.forEach((l) => run.started(l)))),
-      T.let('cmd', () => group.buildTool.buildTestCommand(makeRunRequest({ workspaceRoot: group.workspaceRoot, suite: group.suite, testFilter: group.filter, commandPrefix: settings.commandPrefix, executablePath: settings.cabalPath, extraArgs: settings.extraArgs }))),
+      T.let('cmd', () => group.buildTool.buildTestCommand(makeRunRequest({ workspaceRoot: group.workspaceRoot, suite: group.suite, testFilter: group.filter, commandPrefix: settings.commandPrefix, executablePath: executablePathFor(group.buildTool, settings), extraArgs: settings.extraArgs }))),
       T.bind('res', ({ cmd }) => () => this.runCommand(run, cmd, token)),
       T.map(({ leaves, res }) => this.reportOutcome(run, leaves, group.suite, res, token)),
     );

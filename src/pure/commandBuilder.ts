@@ -2,52 +2,79 @@ import * as O from 'fp-ts/Option';
 import { pipe } from 'fp-ts/function';
 import { makeCommandSpec } from '../domain/factories.js';
 import type { CommandSpec, FrameworkSettings, RunRequestSpec, RunnerYamlConfig, TestFramework } from '../domain/types.js';
-import { interpolate, splitShellArgs } from './fp.js';
+import { interpolate, nonEmpty, splitShellArgs } from './fp.js';
+
+interface ToolProfile {
+  readonly executable: string;
+  readonly defaultTestArgs: readonly string[];
+  readonly filterKey: 'filterArgs' | 'stackFilterArgs';
+  readonly listKey: 'listArgs' | 'stackListArgs';
+  readonly escapeFilter: (s: string) => string;
+}
+
+const cabalProfile = (cfg: RunnerYamlConfig): ToolProfile => ({
+  executable: cfg.cabal.executable,
+  defaultTestArgs: cfg.cabal.defaultTestArgs,
+  filterKey: 'filterArgs',
+  listKey: 'listArgs',
+  escapeFilter: (s) => s,
+});
+
+const stackProfile = (cfg: RunnerYamlConfig): ToolProfile => ({
+  executable: cfg.stack.executable,
+  defaultTestArgs: cfg.stack.defaultTestArgs,
+  filterKey: 'stackFilterArgs',
+  listKey: 'stackListArgs',
+  escapeFilter: (s) => s.replaceAll('"', '\\"'),
+});
 
 const settingsFor = (cfg: RunnerYamlConfig, fw: TestFramework): FrameworkSettings =>
   cfg.frameworks[fw];
 
-const filterArgsFor = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): readonly string[] =>
+const baseArgsFor = (profile: ToolProfile, req: RunRequestSpec): readonly string[] =>
+  profile.defaultTestArgs.map(interpolate({ package: req.suite.packageName, suite: req.suite.name }));
+
+const filterArgsFor = (cfg: RunnerYamlConfig, profile: ToolProfile, req: RunRequestSpec): readonly string[] =>
   pipe(
     req.testFilter,
-    O.map((filter) => (settingsFor(cfg, req.suite.framework).filterArgs ?? []).map(interpolate({ filter }))),
+    O.map((raw) => (settingsFor(cfg, req.suite.framework)[profile.filterKey] ?? []).map(interpolate({ filter: profile.escapeFilter(raw) }))),
     O.getOrElse((): readonly string[] => []),
   );
 
-const cabalArgsFor = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): readonly string[] => [
-  ...cfg.cabal.defaultTestArgs.map(interpolate({ suite: req.suite.name })),
-  ...filterArgsFor(cfg)(req),
-  ...req.extraArgs,
-];
+const resolveExe = (defaultExe: string, req: RunRequestSpec): string =>
+  pipe(req.executablePath, O.flatMap(nonEmpty), O.getOrElse(() => defaultExe));
 
-const resolveExe = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): string =>
-  pipe(
-    req.executablePath,
-    O.filter((s) => s.trim().length > 0),
-    O.getOrElse(() => cfg.cabal.executable),
-  );
+const prefixTokens = (req: RunRequestSpec): readonly string[] =>
+  pipe(req.commandPrefix, O.map(splitShellArgs), O.getOrElse((): readonly string[] => []));
 
 const wrapWithPrefix = (cwd: string, exe: string, args: readonly string[]) => (tokens: readonly string[]): CommandSpec =>
-  tokens.length === 0
-    ? makeCommandSpec(exe, args, cwd)
-    : makeCommandSpec(tokens[0]!, [...tokens.slice(1), exe, ...args], cwd);
+  tokens.length === 0 ? makeCommandSpec(exe, args, cwd) : makeCommandSpec(tokens[0]!, [...tokens.slice(1), exe, ...args], cwd);
 
-export const buildCabalCommand =
-  (cfg: RunnerYamlConfig) =>
-  (req: RunRequestSpec): CommandSpec =>
-    pipe(
-      req.commandPrefix,
-      O.map(splitShellArgs),
-      O.getOrElse((): readonly string[] => []),
-      wrapWithPrefix(req.workspaceRoot, resolveExe(cfg)(req), cabalArgsFor(cfg)(req)),
-    );
+const buildWithProfile =
+  (profile: ToolProfile, cfg: RunnerYamlConfig) =>
+  (req: RunRequestSpec): CommandSpec => {
+    const args = [...baseArgsFor(profile, req), ...filterArgsFor(cfg, profile, req), ...req.extraArgs];
+    return wrapWithPrefix(req.workspaceRoot, resolveExe(profile.executable, req), args)(prefixTokens(req));
+  };
 
-export const buildCabalListCommand =
-  (cfg: RunnerYamlConfig) =>
+const buildListWithProfile =
+  (profile: ToolProfile, cfg: RunnerYamlConfig) =>
   (req: RunRequestSpec): O.Option<CommandSpec> =>
     pipe(
-      settingsFor(cfg, req.suite.framework).listArgs ?? [],
+      settingsFor(cfg, req.suite.framework)[profile.listKey] ?? [],
       O.fromPredicate((listArgs) => listArgs.length > 0),
-      O.map((listArgs) => [...cfg.cabal.defaultTestArgs.map(interpolate({ suite: req.suite.name })), ...listArgs]),
-      O.map((args) => pipe(req.commandPrefix, O.map(splitShellArgs), O.getOrElse((): readonly string[] => []), wrapWithPrefix(req.workspaceRoot, resolveExe(cfg)(req), args))),
+      O.map((listArgs) => [...baseArgsFor(profile, req), ...listArgs]),
+      O.map((args) => wrapWithPrefix(req.workspaceRoot, resolveExe(profile.executable, req), args)(prefixTokens(req))),
     );
+
+export const buildCabalCommand = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): CommandSpec =>
+  buildWithProfile(cabalProfile(cfg), cfg)(req);
+
+export const buildCabalListCommand = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): O.Option<CommandSpec> =>
+  buildListWithProfile(cabalProfile(cfg), cfg)(req);
+
+export const buildStackCommand = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): CommandSpec =>
+  buildWithProfile(stackProfile(cfg), cfg)(req);
+
+export const buildStackListCommand = (cfg: RunnerYamlConfig) => (req: RunRequestSpec): O.Option<CommandSpec> =>
+  buildListWithProfile(stackProfile(cfg), cfg)(req);

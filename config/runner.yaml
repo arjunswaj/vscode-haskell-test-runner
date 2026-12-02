@@ -6,6 +6,7 @@ controller:
   watchDebounceMs: 300
   watchers:
     cabal: "**/*.{cabal,project}"
+    stack: "**/{stack,package}.yaml"
     haskell: "**/*.{hs,lhs}"
   outputLineEnding: "\r\n"
 
@@ -34,6 +35,16 @@ cabal:
     - --test-show-details=direct
   commentPrefix: "--"
 
+stack:
+  executable: stack
+  projectFile: stack.yaml
+  packageFile: package.yaml
+  defaultPackages:
+    - "."
+  defaultTestArgs:
+    - test
+    - "{package}:test:{suite}"
+
 frameworks:
   defaultFramework: custom
   hspec:
@@ -47,8 +58,14 @@ frameworks:
     filterArgs:
       - --test-option=--match
       - --test-option={filter}
+    stackFilterArgs:
+      - --test-arguments
+      - '--match "{filter}"'
     listArgs:
       - --test-option=--dry-run
+    stackListArgs:
+      - --test-arguments
+      - --dry-run
     nonGroupPrefixes:
       - "Running "
       - "Test suite "
@@ -63,6 +80,9 @@ frameworks:
       - "Test suite logged"
       - "Error:"
       - "["
+      - "Completed "
+      - "Log files have been written"
+      - "Progress "
   tasty:
     packages:
       - tasty
@@ -72,8 +92,14 @@ frameworks:
     filterArgs:
       - --test-option=-p
       - --test-option={filter}
+    stackFilterArgs:
+      - --test-arguments
+      - '-p "{filter}"'
     listArgs:
       - --test-option=--list-tests
+    stackListArgs:
+      - --test-arguments
+      - --list-tests
     nonGroupPrefixes:
       - "Running "
       - "Test suite "
@@ -87,9 +113,13 @@ frameworks:
       - "Use -p"
       - "Error:"
       - "["
+      - "Completed "
+      - "Log files have been written"
+      - "Progress "
   custom:
     separator: "/"
     listArgs: []
+    stackListArgs: []
     defaultFailMessage: Test failed
     defaultErrorMessage: Test errored
     defaultDiffMessage: Assertion failed

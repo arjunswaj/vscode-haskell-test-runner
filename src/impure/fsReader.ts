@@ -27,3 +27,11 @@ export const listFilesByExt =
   (exts: readonly string[]) =>
   (dir: string): TE.TaskEither<Error, readonly string[]> =>
     pipe(readDirSafe(dir), TE.flatMap(entriesToFiles(dir, exts)));
+
+export const listDirectFilesByExt =
+  (exts: readonly string[]) =>
+  (dir: string): TE.TaskEither<Error, readonly string[]> =>
+    pipe(
+      readDirSafe(dir),
+      TE.map((entries) => entries.filter((e) => e.isFile() && hasAnyExt(exts)(e.name)).map((e) => path.join(dir, e.name)).sort()),
+    );

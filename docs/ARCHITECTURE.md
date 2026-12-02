@@ -1,16 +1,14 @@
 # Architecture
 
-Haskell Test Runner follows a strict **Pure Core / Impure Shell** functional design (`fp-ts`), constructor-injected singletons via `awilix`, externalized YAML configuration (`config/runner.yaml`), and Null Object fallbacks (`NullBuildTool`, `NullFrameworkAdapter`) so additional build tools (such as Stack) can plug in cleanly via `IBuildTool`.
+Haskell Test Runner follows a strict **Pure Core / Impure Shell** functional design (`fp-ts`), constructor-injected singletons via `awilix`, externalized YAML configuration (`config/runner.yaml`), and Null Object fallbacks (`NullBuildTool`, `NullFrameworkAdapter`) supporting both Cabal and Stack via `IBuildTool`.
 
 ## Layers
 
 - `config/runner.yaml`: externalized settings, flags, framework tokens, and constants.
 - `src/domain/`: immutable domain models (`types.ts`) and POJO factories (`factories.ts`).
 - `src/ports/`: `IBuildTool`, `ITestFrameworkAdapter`, `IProcessRunner`, `IConfigLoader`, plus `NullBuildTool` and `NullFrameworkAdapter`.
-- `src/pure/`: pure functional parsers (`cabalParser.ts`), curried command builder (`commandBuilder.ts`), immutable tree builder (`treeBuilder.ts`), and framework adapters (`frameworkAdapters.ts`).
-- `src/impure/`: `awilix` DI container (`container.ts`), `YamlConfigLoader`, `fsReader`, `CabalBuildTool`, `NodeProcessRunner`, and `HaskellTestController`.
-
-To add Stack support, implement `IBuildTool` in `src/impure/` and register it in `src/impure/container.ts`.
+- `src/pure/`: pure functional parsers (`cabalParser.ts`, `stackParser.ts`), curried command builder (`commandBuilder.ts`), immutable tree builder (`treeBuilder.ts`), and framework adapters (`frameworkAdapters.ts`).
+- `src/impure/`: `awilix` DI container (`container.ts`), `YamlConfigLoader`, `fsReader`, `StackBuildTool`, `CabalBuildTool`, `NodeProcessRunner`, and `HaskellTestController`.
 
 ## System / Component Diagram
 
@@ -30,13 +28,15 @@ flowchart TD
 
     subgraph Impure["Impure Shell (src/impure)"]
         CABAL["CabalBuildTool"]
+        STACK["StackBuildTool"]
         FS["fsReader (TaskEither)"]
         PROC["NodeProcessRunner"]
-        CLI["Cabal CLI / Docker"]
+        CLI["Cabal / Stack CLI / Docker"]
     end
 
     subgraph Pure["Pure Functional Core (src/pure)"]
         CP["cabalParser"]
+        SP["stackParser"]
         CB["commandBuilder"]
         TB["treeBuilder"]
         FW["FrameworkRegistry & Adapters"]
@@ -47,11 +47,13 @@ flowchart TD
     YML --> CFG
     CONT --> CTRL
     CONT --> CABAL
+    CONT --> STACK
     CONT --> FW
     CONT --> PROC
 
     CTRL <--> API
     CTRL --> CABAL
+    CTRL --> STACK
     CTRL --> FS
     CTRL --> FW
     CTRL --> PROC
@@ -59,6 +61,10 @@ flowchart TD
     CABAL --> FS
     CABAL --> CP
     CABAL --> CB
+    STACK --> FS
+    STACK --> SP
+    STACK --> CP
+    STACK --> CB
     FW --> TB
     PROC --> CLI
 ```
@@ -100,6 +106,14 @@ classDiagram
     }
 
     class CabalBuildTool {
+        -config RunnerYamlConfig
+        +detect(workspaceRoot) TaskEither~Error, boolean~
+        +discoverPackages(workspaceRoot) TaskEither~Error, HaskellPackage[]~
+        +buildTestCommand(req) CommandSpec
+        +buildListCommand(req) Option~CommandSpec~
+    }
+
+    class StackBuildTool {
         -config RunnerYamlConfig
         +detect(workspaceRoot) TaskEither~Error, boolean~
         +discoverPackages(workspaceRoot) TaskEither~Error, HaskellPackage[]~
@@ -167,6 +181,7 @@ classDiagram
 
     IConfigLoader <|.. YamlConfigLoader
     IBuildTool <|.. CabalBuildTool
+    IBuildTool <|.. StackBuildTool
     IBuildTool <|.. NullBuildTool
     ITestFrameworkAdapter <|.. HspecAdapter
     ITestFrameworkAdapter <|.. TastyAdapter
@@ -182,6 +197,7 @@ classDiagram
     HaskellTestController --> IProcessRunner : uses
     AppContainer ..> YamlConfigLoader : wires
     AppContainer ..> CabalBuildTool : wires
+    AppContainer ..> StackBuildTool : wires
     AppContainer ..> FrameworkRegistry : wires
     AppContainer ..> NodeProcessRunner : wires
     AppContainer ..> HaskellTestController : wires

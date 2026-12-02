@@ -45,7 +45,8 @@ const CUSTOM_FAIL_RE = /^\[FAIL\]\s+(.+?):\s+(.+)$/;
 const EXPECTED_RE = /^\s*expected:\s*(.+)$/;
 const GOT_RE = /^\s*but got:\s*(.+)$/;
 const LOCATION_RE = /^\s*([^\s:]+\.l?hs):(\d+):(\d+):?\s*$/;
-const RUNNING_RE = /^Test suite .*: RUNNING\.\.\.$/;
+const RUNNING_RE = /^(?:Test suite .*: RUNNING\.\.\.|[^\s>]+>\s+test\s+\(suite:.*\))$/;
+const STACK_LOG_RE = /^[^\s>]+>\s/;
 const HSPEC_COUNT_RE = /^\d+ examples?, \d+ failures?$/;
 
 const parseDurationMs = (cfg: RunnerYamlConfig, val?: string, unit?: string): O.Option<number> =>
@@ -86,7 +87,7 @@ const joinFrame = (stack: readonly GroupFrame[], sep: string, label: string): st
 const isGroupHeader = (settings: FrameworkSettings, line: string): boolean => {
   const t = line.trim();
   const prefixes = settings.nonGroupPrefixes ?? [];
-  return t.length > 0 && !prefixes.some((p) => t.startsWith(p)) && !HSPEC_COUNT_RE.test(t) && !t.includes('out of');
+  return t.length > 0 && !STACK_LOG_RE.test(t) && !prefixes.some((p) => t.startsWith(p)) && !HSPEC_COUNT_RE.test(t) && !t.includes('out of');
 };
 
 const emptyDetail = (location: O.Option<SourceLocation> = O.none): FailureDetail => ({ msgs: [], expected: O.none, actual: O.none, location });
