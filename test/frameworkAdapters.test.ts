@@ -7,7 +7,7 @@ import { makeSourceLocation, makeTestResult } from '../src/domain/factories.js';
 import type { RunnerYamlConfig, SourceLocation, TestFramework } from '../src/domain/types.js';
 import { YamlConfigLoader } from '../src/impure/yamlConfigLoader.js';
 import { FrameworkRegistry } from '../src/pure/frameworkAdapters.js';
-import { findMatchingResult, isAlreadyDiscovered, summarizeSuiteOutcome } from '../src/pure/resultMatcher.js';
+import { findMatchingResult, groupResultsByPrefix, isAlreadyDiscovered, summarizeSuiteOutcome } from '../src/pure/resultMatcher.js';
 
 const config: RunnerYamlConfig = pipe(new YamlConfigLoader().load(), E.getOrElse((e): RunnerYamlConfig => { throw e; }));
 const registry = new FrameworkRegistry(config);
@@ -356,6 +356,49 @@ describe('FrameworkRegistry & adapters', () => {
 
       // Assert
       assert.equal(summary.status, tc.expectedStatus);
+    });
+  }
+
+  const groupPrefixCases: readonly {
+    readonly name: string;
+    readonly prefixes: readonly string[];
+    readonly resultNames: readonly string[];
+    readonly expectedBuckets: Readonly<Record<string, readonly string[]>>;
+  }[] = [
+    {
+      name: 'partitions multi-generator Lean results in runtime order',
+      prefixes: ['Lean day01_part1 #', 'Lean day01_part2 #', 'Lean inputPath day=', 'Lean unused #'],
+      resultNames: ['Lean day01_part1 #0', 'Lean day01_part1 #1', 'Lean day01_part2 #0', 'Lean inputPath day=-5'],
+      expectedBuckets: {
+        'Lean day01_part1 #': ['Lean day01_part1 #0', 'Lean day01_part1 #1'],
+        'Lean day01_part2 #': ['Lean day01_part2 #0'],
+        'Lean inputPath day=': ['Lean inputPath day=-5'],
+        'Lean unused #': [],
+      },
+    },
+    {
+      name: 'prefers longest matching prefix over shorter shared prefix',
+      prefixes: ['Lean ', 'Lean day01_part1 #'],
+      resultNames: ['Lean day01_part1 #0', 'Lean other'],
+      expectedBuckets: {
+        'Lean day01_part1 #': ['Lean day01_part1 #0'],
+        'Lean ': ['Lean other'],
+      },
+    },
+  ];
+
+  for (const tc of groupPrefixCases) {
+    it(`groupResultsByPrefix ${tc.name}`, () => {
+      // Arrange
+      const results = tc.resultNames.map((n) => makeTestResult(n, 'passed'));
+
+      // Act
+      const grouped = groupResultsByPrefix(tc.prefixes, results);
+
+      // Assert
+      for (const [prefix, expected] of Object.entries(tc.expectedBuckets)) {
+        assert.deepEqual(grouped.get(prefix)?.map((r) => r.name), expected);
+      }
     });
   }
 });
