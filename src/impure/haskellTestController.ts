@@ -11,7 +11,7 @@ import { NullBuildTool, type IBuildTool } from '../ports/buildTool.js';
 import type { IProcessRunner } from '../ports/processRunner.js';
 import { filterSuiteFiles } from '../pure/cabalParser.js';
 import type { FrameworkRegistry } from '../pure/frameworkAdapters.js';
-import { findMatchingResult, groupResultsByPrefix, isAlreadyDiscovered, summarizeSuiteOutcome } from '../pure/resultMatcher.js';
+import { findMatchingResult, groupResultsByPrefix, isAlreadyDiscovered, summarizeSuiteOutcome, toPrefixChildSpecs, type PrefixChildSpec } from '../pure/resultMatcher.js';
 import { listFilesByExt, readUtf8 } from './fsReader.js';
 
 interface TestNodeMeta {
@@ -289,32 +289,37 @@ export class HaskellTestController implements vscode.Disposable {
   private collectPrefixGroups = (items: readonly vscode.TestItem[]): readonly vscode.TestItem[] =>
     items.flatMap((i) => (this.meta.get(i)?.isPrefix ? [i] : this.collectPrefixGroups(childrenArray(i))));
 
-  private ensurePrefixChild = (parent: vscode.TestItem, meta: TestNodeMeta, res: TestCaseResult, idx: number): vscode.TestItem => {
-    const id = `${parent.id}::${res.name}`;
-    const child = parent.children.get(id) ?? this.controller.createTestItem(id, res.name, parent.uri);
+  private ensurePrefixChild = (parent: vscode.TestItem, meta: TestNodeMeta, spec: PrefixChildSpec): vscode.TestItem => {
+    const child = parent.children.get(spec.id) ?? this.controller.createTestItem(spec.id, spec.label, parent.uri);
     child.range = parent.range;
-    child.sortText = String(idx).padStart(6, '0');
-    this.meta.set(child, { kind: 'case', workspaceRoot: meta.workspaceRoot, buildTool: meta.buildTool, suite: meta.suite, fullName: O.some(res.name) });
+    child.sortText = spec.sortText;
+    this.meta.set(child, { kind: 'case', workspaceRoot: meta.workspaceRoot, buildTool: meta.buildTool, suite: meta.suite, fullName: O.some(spec.label) });
     return child;
   };
 
-  private syncPrefixGroup = (parent: vscode.TestItem, matched: readonly TestCaseResult[]): void => {
-    if (matched.length === 0) return;
+  private syncPrefixGroup = (parent: vscode.TestItem, matched: readonly TestCaseResult[]): readonly [vscode.TestItem, TestCaseResult][] => {
     const meta = this.meta.get(parent);
-    if (meta) parent.children.replace(matched.map((r, i) => this.ensurePrefixChild(parent, meta, r, i)));
+    if (!meta || matched.length === 0) return [];
+    const pairs = toPrefixChildSpecs(parent.id, matched).map((s): [vscode.TestItem, TestCaseResult] => [this.ensurePrefixChild(parent, meta, s), s.result]);
+    parent.children.replace(pairs.map(([c]) => c));
+    return pairs;
   };
 
-  private syncAllPrefixGroups = (items: readonly vscode.TestItem[], parsed: readonly TestCaseResult[]): void => {
+  private syncAllPrefixGroups = (items: readonly vscode.TestItem[], parsed: readonly TestCaseResult[]): ReadonlyMap<vscode.TestItem, TestCaseResult> => {
     const groups = this.collectPrefixGroups(items);
     const byPrefix = groupResultsByPrefix(groups.map((g) => pipe(O.fromNullable(this.meta.get(g)), O.flatMap((m) => m.fullName), O.getOrElse(() => g.label))), parsed);
-    groups.forEach((g) => this.syncPrefixGroup(g, byPrefix.get(pipe(O.fromNullable(this.meta.get(g)), O.flatMap((m) => m.fullName), O.getOrElse(() => g.label))) ?? []));
+    return new Map(groups.flatMap((g) => this.syncPrefixGroup(g, byPrefix.get(pipe(O.fromNullable(this.meta.get(g)), O.flatMap((m) => m.fullName), O.getOrElse(() => g.label))) ?? [])));
   };
 
   private applyResults = (run: vscode.TestRun, groupItems: readonly vscode.TestItem[], suite: TestSuiteInfo, initialLeaves: readonly vscode.TestItem[], parsed: readonly TestCaseResult[], exitCode: number): void => {
+    this.output.appendLine(`Parsed ${parsed.length} result(s) for ${suite.name}`);
     const started = new Set(initialLeaves);
-    this.syncAllPrefixGroups(groupItems, parsed);
+    const direct = this.syncAllPrefixGroups(groupItems, parsed);
     const match = findMatchingResult(this.config.frameworks[suite.framework].separator, parsed);
-    groupItems.flatMap(collectLeaves).forEach((leaf) => { if (!started.has(leaf)) run.started(leaf); this.applyLeafResult(run, suite.packageDir, leaf, match, parsed, exitCode); });
+    groupItems.flatMap(collectLeaves).forEach((leaf) => {
+      if (!started.has(leaf)) run.started(leaf);
+      pipe(O.fromNullable(direct.get(leaf)), O.match(() => this.applyLeafResult(run, suite.packageDir, leaf, match, parsed, exitCode), (r) => this.recordMatched(run, suite.packageDir, leaf, r)));
+    });
   };
 
   private applyLeafResult = (run: vscode.TestRun, suiteDir: string, leaf: vscode.TestItem, match: (full: string, label: string, isPrefix?: boolean) => O.Option<TestCaseResult>, parsed: readonly TestCaseResult[], exitCode: number): void => {

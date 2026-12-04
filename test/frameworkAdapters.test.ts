@@ -7,7 +7,7 @@ import { makeSourceLocation, makeTestResult } from '../src/domain/factories.js';
 import type { RunnerYamlConfig, SourceLocation, TestFramework } from '../src/domain/types.js';
 import { YamlConfigLoader } from '../src/impure/yamlConfigLoader.js';
 import { FrameworkRegistry } from '../src/pure/frameworkAdapters.js';
-import { findMatchingResult, groupResultsByPrefix, isAlreadyDiscovered, summarizeSuiteOutcome } from '../src/pure/resultMatcher.js';
+import { findMatchingResult, groupResultsByPrefix, isAlreadyDiscovered, summarizeSuiteOutcome, toPrefixChildSpecs } from '../src/pure/resultMatcher.js';
 
 const config: RunnerYamlConfig = pipe(new YamlConfigLoader().load(), E.getOrElse((e): RunnerYamlConfig => { throw e; }));
 const registry = new FrameworkRegistry(config);
@@ -401,4 +401,42 @@ describe('FrameworkRegistry & adapters', () => {
       }
     });
   }
+
+  it('toPrefixChildSpecs preserves duplicate runtime names with unique IDs and own results', () => {
+    // Arrange
+    const results = [
+      makeTestResult('Lean inputPath day=10', 'passed'),
+      makeTestResult('Lean inputPath day=10', 'failed', O.some('mismatch')),
+    ];
+
+    // Act
+    const specs = toPrefixChildSpecs('prefix:inputPath', results);
+
+    // Assert
+    assert.equal(specs.length, 2);
+    assert.notEqual(specs[0]?.id, specs[1]?.id);
+    assert.deepEqual(specs.map((s) => s.sortText), ['000000', '000001']);
+    assert.equal(specs[0]?.result.status, 'passed');
+    assert.equal(specs[1]?.result.status, 'failed');
+  });
+
+  it('expands full 728-case AoC Lean suite including duplicates across 5 generators', () => {
+    // Arrange
+    const counts: readonly [string, number][] = [
+      ['Lean day01_part1 #', 105],
+      ['Lean day01_part2 #', 105],
+      ['Lean inputPath day=', 107],
+      ['Lean nonEmptyLines #', 206],
+      ['Lean parseInts #', 205],
+    ];
+    const results = counts.flatMap(([p, n]) => Array.from({ length: n }, (_, i) => makeTestResult(`${p}${p.endsWith('=') ? i % 90 : i}`, 'passed')));
+
+    // Act
+    const grouped = groupResultsByPrefix(counts.map(([p]) => p), results);
+    const expanded = counts.flatMap(([p]) => toPrefixChildSpecs(`node:${p}`, grouped.get(p) ?? []));
+
+    // Assert
+    assert.equal(expanded.length, 728);
+    assert.equal(new Set(expanded.map((s) => s.id)).size, 728);
+  });
 });
