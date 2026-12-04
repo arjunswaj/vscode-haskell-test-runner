@@ -7,7 +7,7 @@ import { makeSourceLocation, makeTestResult } from '../src/domain/factories.js';
 import type { RunnerYamlConfig, SourceLocation, TestFramework } from '../src/domain/types.js';
 import { YamlConfigLoader } from '../src/impure/yamlConfigLoader.js';
 import { FrameworkRegistry } from '../src/pure/frameworkAdapters.js';
-import { findMatchingResult, isAlreadyDiscovered, summarizeSuiteOutcome } from '../src/pure/resultMatcher.js';
+import { findMatchingResult, groupResultsByPrefix, isAlreadyDiscovered, summarizeSuiteOutcome, toPrefixChildSpecs } from '../src/pure/resultMatcher.js';
 
 const config: RunnerYamlConfig = pipe(new YamlConfigLoader().load(), E.getOrElse((e): RunnerYamlConfig => { throw e; }));
 const registry = new FrameworkRegistry(config);
@@ -358,4 +358,85 @@ describe('FrameworkRegistry & adapters', () => {
       assert.equal(summary.status, tc.expectedStatus);
     });
   }
+
+  const groupPrefixCases: readonly {
+    readonly name: string;
+    readonly prefixes: readonly string[];
+    readonly resultNames: readonly string[];
+    readonly expectedBuckets: Readonly<Record<string, readonly string[]>>;
+  }[] = [
+    {
+      name: 'partitions multi-generator Lean results in runtime order',
+      prefixes: ['Lean day01_part1 #', 'Lean day01_part2 #', 'Lean inputPath day=', 'Lean unused #'],
+      resultNames: ['Lean day01_part1 #0', 'Lean day01_part1 #1', 'Lean day01_part2 #0', 'Lean inputPath day=-5'],
+      expectedBuckets: {
+        'Lean day01_part1 #': ['Lean day01_part1 #0', 'Lean day01_part1 #1'],
+        'Lean day01_part2 #': ['Lean day01_part2 #0'],
+        'Lean inputPath day=': ['Lean inputPath day=-5'],
+        'Lean unused #': [],
+      },
+    },
+    {
+      name: 'prefers longest matching prefix over shorter shared prefix',
+      prefixes: ['Lean ', 'Lean day01_part1 #'],
+      resultNames: ['Lean day01_part1 #0', 'Lean other'],
+      expectedBuckets: {
+        'Lean day01_part1 #': ['Lean day01_part1 #0'],
+        'Lean ': ['Lean other'],
+      },
+    },
+  ];
+
+  for (const tc of groupPrefixCases) {
+    it(`groupResultsByPrefix ${tc.name}`, () => {
+      // Arrange
+      const results = tc.resultNames.map((n) => makeTestResult(n, 'passed'));
+
+      // Act
+      const grouped = groupResultsByPrefix(tc.prefixes, results);
+
+      // Assert
+      for (const [prefix, expected] of Object.entries(tc.expectedBuckets)) {
+        assert.deepEqual(grouped.get(prefix)?.map((r) => r.name), expected);
+      }
+    });
+  }
+
+  it('toPrefixChildSpecs preserves duplicate runtime names with unique IDs and own results', () => {
+    // Arrange
+    const results = [
+      makeTestResult('Lean inputPath day=10', 'passed'),
+      makeTestResult('Lean inputPath day=10', 'failed', O.some('mismatch')),
+    ];
+
+    // Act
+    const specs = toPrefixChildSpecs('prefix:inputPath', results);
+
+    // Assert
+    assert.equal(specs.length, 2);
+    assert.notEqual(specs[0]?.id, specs[1]?.id);
+    assert.deepEqual(specs.map((s) => s.sortText), ['000000', '000001']);
+    assert.equal(specs[0]?.result.status, 'passed');
+    assert.equal(specs[1]?.result.status, 'failed');
+  });
+
+  it('expands full 728-case AoC Lean suite including duplicates across 5 generators', () => {
+    // Arrange
+    const counts: readonly [string, number][] = [
+      ['Lean day01_part1 #', 105],
+      ['Lean day01_part2 #', 105],
+      ['Lean inputPath day=', 107],
+      ['Lean nonEmptyLines #', 206],
+      ['Lean parseInts #', 205],
+    ];
+    const results = counts.flatMap(([p, n]) => Array.from({ length: n }, (_, i) => makeTestResult(`${p}${p.endsWith('=') ? i % 90 : i}`, 'passed')));
+
+    // Act
+    const grouped = groupResultsByPrefix(counts.map(([p]) => p), results);
+    const expanded = counts.flatMap(([p]) => toPrefixChildSpecs(`node:${p}`, grouped.get(p) ?? []));
+
+    // Assert
+    assert.equal(expanded.length, 728);
+    assert.equal(new Set(expanded.map((s) => s.id)).size, 728);
+  });
 });

@@ -43,3 +43,29 @@ export const isAlreadyDiscovered =
   (sep: string, existing: ReadonlySet<string>) =>
   (candidate: string): boolean =>
     existing.has(candidate) || [...existing].some((e) => candidate.endsWith(`${sep}${e}`));
+
+const appendToBucket = (buckets: Map<string, TestCaseResult[]>, ordered: readonly string[], res: TestCaseResult): void => {
+  pipe(O.fromNullable(ordered.find((p) => res.name.startsWith(p))), O.map((p) => buckets.get(p)?.push(res)));
+};
+
+export interface PrefixChildSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly sortText: string;
+  readonly result: TestCaseResult;
+}
+
+export const toPrefixChildSpecs = (parentId: string, matched: readonly TestCaseResult[]): readonly PrefixChildSpec[] =>
+  matched.map((result, idx) => ({
+    id: `${parentId}::${idx}:${result.name}`,
+    label: result.name,
+    sortText: String(idx).padStart(6, '0'),
+    result,
+  }));
+
+export const groupResultsByPrefix = (prefixes: readonly string[], results: readonly TestCaseResult[]): ReadonlyMap<string, readonly TestCaseResult[]> => {
+  const ordered = [...new Set(prefixes)].sort((a, b) => b.length - a.length);
+  const buckets = new Map<string, TestCaseResult[]>(ordered.map((p) => [p, []]));
+  results.forEach((r) => appendToBucket(buckets, ordered, r));
+  return buckets;
+};
